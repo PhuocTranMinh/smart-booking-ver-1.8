@@ -1231,6 +1231,10 @@ class QRIn(BaseModel):
     room_id: int
 
 
+class IoTQRIn(BaseModel):
+    token: str = Field(min_length=1, max_length=2048)
+
+
 class TelemetryIn(BaseModel):
     room_id: int
     occupied: bool
@@ -1873,6 +1877,47 @@ def validate_qr(data: QRIn, identity: dict[str, str] = Depends(current_user)):
         with db() as c:
             c.execute("UPDATE rooms SET light_on=1,fan_on=1,speaker_on=1 WHERE id=?", (data.room_id,))
     return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "devices": {"lamp": True, "fan": True, "speaker": True}, **transport}
+
+
+@app.post("/api/iot/qr/validate")
+def validate_qr_from_device(
+    data: IoTQRIn,
+    x_device_key: Optional[str] = Header(default=None),
+):
+    """Validate a scanned room QR from a trusted room controller."""
+    expected_key = os.getenv("IOT_DEVICE_KEY", "").strip()
+    if not expected_key:
+        raise HTTPException(503, "Backend chưa cấu hình IOT_DEVICE_KEY")
+    if not x_device_key or not hmac.compare_digest(x_device_key, expected_key):
+        raise HTTPException(401, "Thiết bị chưa được xác thực")
+    try:
+        payload = decode_token(data.token)
+        booking_id = str(payload.get("booking_id", ""))
+        if not booking_id:
+            raise ValueError("booking id")
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(400, "QR không hợp lệ")
+    # Compact QR v2 signs the booking ID and expiry, not a room ID. Resolve
+    # its room on the server so the board never supplies a trusted room value.
+    if FIRESTORE is not None:
+        booking_snapshot = FIRESTORE.collection("bookings").document(booking_id).get()
+        if not booking_snapshot.exists:
+            raise HTTPException(404, "Không tìm thấy booking phù hợp")
+        try:
+            room_id = int((booking_snapshot.to_dict() or {}).get("room_id"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Booking không có mã phòng hợp lệ")
+    else:
+        with db() as connection:
+            booking_row = connection.execute("SELECT room_id FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        if not booking_row:
+            raise HTTPException(404, "Không tìm thấy booking phù hợp")
+        room_id = int(booking_row["room_id"])
+    # Reuse the same transactional check-in path as web validation so token,
+    # time window, booking status, Firestore state, audit, and device commands
+    # stay consistent.
+    result = validate_qr(QRIn(token=data.token, room_id=room_id), {"role": "admin", "user_id": "iot-controller"})
+    return {**result, "room_id": room_id}
 
 
 @app.get("/api/qr/image")

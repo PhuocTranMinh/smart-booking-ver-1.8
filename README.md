@@ -40,11 +40,16 @@ Không cần kích hoạt `.venv` bằng `Activate.ps1`. Mở http://127.0.0.1:8
 - `POST /api/bookings`, `GET /api/bookings`, `POST /api/bookings/{id}/cancel`
 - `POST /api/chat` với `{ "message": "phòng 4 người ngày mai lúc 14h trong 2 tiếng", "session_id": "demo" }`
 - `GET /api/qr/image?token=...`, `POST /api/qr/validate`
+- `POST /api/iot/qr/validate` dùng cho ESP32; cần header `X-Device-Key` khớp biến môi trường `IOT_DEVICE_KEY`, body `{ "token": "..." }`. Backend tự lấy `room_id` từ QR đã ký và chạy cùng quy trình check-in Firestore như web.
 - `POST /api/iot/telemetry` nhận HTTP telemetry mô phỏng; payload có thể gồm `devices: {"lamp": true, "fan": false, "speaker": true}`.
 - `POST /api/admin/rooms/{id}/devices` để Admin cập nhật trạng thái thiết bị; backend gửi lệnh MQTT nếu có broker, nếu không thì cập nhật mô phỏng HTTP.
 - `GET /api/admin/bookings`, `GET /api/admin/audit`, `GET /api/admin/devices`, `GET/PATCH /api/admin/amenities`, `PUT /api/admin/rooms/{id}/amenities`, `PATCH /api/admin/rooms/{id}`, `PATCH /api/admin/devices/{room_id}/{device}`
 
 Ngày giờ API dùng ISO 8601. Khi chưa đặt credential Firebase, app dùng SQLite local. Khi có credential, Firestore là nguồn dữ liệu chính. Lần khởi động đầu tạo dữ liệu mẫu nếu cần và nhập các bản ghi SQLite hiện có mà chưa tồn tại trên Firestore. Các lần sau không ghi đè cấu hình cloud. `QR_SECRET` và `ROOM_DB` là biến tùy chọn.
+
+### ESP32-S3 quét QR và xác thực qua backend
+
+Đặt `IOT_DEVICE_KEY` thành một chuỗi bí mật dài trên backend, khởi động lại dịch vụ, rồi xem [hướng dẫn nối sketch ESP32](firmware/esp32s3-qr/README.md). ESP32 gửi token QR lên `/api/iot/qr/validate`; backend xác minh chữ ký, hạn dùng, booking và trạng thái QR trong Firestore. Khi hợp lệ, backend cập nhật check-in và phát lệnh thiết bị theo cấu hình hiện có. Không đưa khóa backend vào JavaScript của website hay chia sẻ công khai sketch đã điền khóa. Dùng URL HTTPS cho backend.
 
 ### Cấu hình Firebase/Firestore
 
