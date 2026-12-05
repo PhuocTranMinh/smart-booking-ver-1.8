@@ -1242,6 +1242,10 @@ class IoTQRIn(BaseModel):
     token: str = Field(min_length=1, max_length=2048)
 
 
+class IoTStateIn(BaseModel):
+    token: str = Field(min_length=1, max_length=2048)
+
+
 class TelemetryIn(BaseModel):
     room_id: int
     occupied: bool
@@ -1898,12 +1902,16 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
                 "booking_id": row["id"], "event": "CHECKED_IN", "at": audit_timestamp(event_at),
                 "detail": "QR hợp lệ; " + ("gửi lệnh thiết bị" if activate_devices else "bật ngõ ra theo tiện ích booking"),
             })
-            transaction.update(room_ref, {"occupied": True})
+            room_updates = {"occupied": True}
+            if not activate_devices:
+                room_updates.update({"light_on": False, "fan_on": False, "speaker_on": False})
+            transaction.update(room_ref, room_updates)
             audit_ref = FIRESTORE.collection("audit").document(audit_document_id(event_at))
             transaction.set(audit_ref, {"actor": row["user_id"], "action": "CHECK_IN", "detail": row["id"], "at": audit_timestamp(event_at)})
             return row
 
         row = checkin(FIRESTORE.transaction())
+        invalidate_fs_room_cache()
         control_mask = booking_control_mask(row)
         transport = {"transport": "esp32-local-outputs", "published": False}
         devices = {}
@@ -1935,7 +1943,10 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
         if c.execute("SELECT changes()").fetchone()[0] == 0:
             c.execute("ROLLBACK")
             raise HTTPException(409, "Booking đã được xử lý")
-        c.execute("UPDATE rooms SET occupied=1 WHERE id=?", (data.room_id,))
+        if activate_devices:
+            c.execute("UPDATE rooms SET occupied=1 WHERE id=?", (data.room_id,))
+        else:
+            c.execute("UPDATE rooms SET occupied=1,light_on=0,fan_on=0,speaker_on=0 WHERE id=?", (data.room_id,))
         event_detail = "QR hợp lệ; " + ("bật thiết bị mô phỏng" if activate_devices else "bật ngõ ra theo tiện ích booking")
         c.execute("INSERT INTO events(booking_id,event,at,detail) VALUES(?,?,?,?)", (row["id"], "CHECKED_IN", stamp(now()), event_detail))
         audit(c, row["user_id"], "CHECK_IN", row["id"])
@@ -1994,6 +2005,60 @@ def validate_qr_from_device(
         activate_devices=False,
     )
     return {**result, "room_id": room_id}
+
+
+@app.post("/api/iot/room-state")
+def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(default=None)):
+    """Return the web-selected output states for this active checked-in QR."""
+    expected_key = os.getenv("IOT_DEVICE_KEY", "").strip()
+    if not expected_key:
+        raise HTTPException(503, "Backend chưa cấu hình IOT_DEVICE_KEY")
+    if not x_device_key or not hmac.compare_digest(x_device_key, expected_key):
+        raise HTTPException(401, "Thiết bị chưa được xác thực")
+    payload = decode_token(data.token)
+    if now() > parse_dt(payload.get("exp", "")):
+        raise HTTPException(403, "QR đã hết hạn")
+    booking_id = str(payload.get("booking_id", ""))
+    if FIRESTORE is not None:
+        _, booking_snapshot = firestore_qr_booking_ref(booking_id)
+        if not booking_snapshot.exists:
+            raise HTTPException(404, "Không tìm thấy booking")
+        booking = booking_snapshot.to_dict() or {}
+        if booking.get("status") != "CHECKED_IN":
+            raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
+        if now() >= parse_dt(booking["end"]):
+            raise HTTPException(409, "Booking đã hết giờ")
+        try:
+            room_id = int(booking["room_id"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "Booking không có mã phòng hợp lệ")
+        room_snapshot = FIRESTORE.collection("rooms").document(str(room_id)).get()
+        if not room_snapshot.exists:
+            raise HTTPException(404, "Không tìm thấy phòng")
+        room = room_snapshot.to_dict() or {}
+    else:
+        with db() as connection:
+            booking_row = connection.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            if not booking_row:
+                raise HTTPException(404, "Không tìm thấy booking")
+            booking = dict(booking_row)
+            if booking.get("status") != "CHECKED_IN":
+                raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
+            if now() >= parse_dt(booking["end"]):
+                raise HTTPException(409, "Booking đã hết giờ")
+            room_row = connection.execute("SELECT * FROM rooms WHERE id=?", (booking["room_id"],)).fetchone()
+            if not room_row:
+                raise HTTPException(404, "Không tìm thấy phòng")
+            room = dict(room_row)
+        room_id = int(booking["room_id"])
+
+    control_mask = booking_control_mask(booking)
+    state_mask = (
+        (1 if room.get("light_on") else 0)
+        | (2 if room.get("fan_on") else 0)
+        | (4 if room.get("speaker_on") else 0)
+    )
+    return {"ok": True, "room_id": room_id, "control_mask": control_mask, "state_mask": state_mask & control_mask}
 
 
 @app.get("/api/qr/image")
@@ -2058,6 +2123,42 @@ def telemetry(data: TelemetryIn):
 @app.post("/api/admin/rooms/{room_id}/devices")
 def command_devices(room_id: int, data: DeviceCommandIn, identity: dict[str, str] = Depends(current_user)):
     require_admin(identity["role"])
+    return send_device_command(room_id, data, identity["user_id"], "ADMIN_COMMAND")
+
+
+def remote_booking(booking_id: str, identity: dict[str, str]):
+    booking = get_booking(booking_id, identity)
+    if booking["user_id"] != identity["user_id"]:
+        raise HTTPException(403, "Remote chỉ dành cho người đặt phòng")
+    if booking["status"] != "CHECKED_IN" or now() >= parse_dt(booking["end"]):
+        raise HTTPException(409, "Remote chỉ hoạt động sau check-in và trước khi hết giờ")
+    mask = booking_control_mask(booking)
+    permitted = [key for bit, key in enumerate(("lamp", "fan", "speaker")) if mask & (1 << bit)]
+    return booking["room_id"], permitted
+
+
+@app.get("/api/bookings/{booking_id}/remote")
+def remote_state(booking_id: str, identity: dict[str, str] = Depends(current_user)):
+    room_id, permitted = remote_booking(booking_id, identity)
+    if FIRESTORE is not None:
+        room = fs_room(room_id)
+    else:
+        with db() as c:
+            room = c.execute("SELECT * FROM rooms WHERE id=?", (room_id,)).fetchone()
+    if not room:
+        raise HTTPException(404, "Không tìm thấy phòng")
+    return {"room": room["name"], "devices": {key: bool(room[DEVICE_COLUMNS[key]]) for key in permitted}}
+
+
+@app.post("/api/bookings/{booking_id}/remote")
+def remote_command(booking_id: str, data: DeviceCommandIn, identity: dict[str, str] = Depends(current_user)):
+    room_id, permitted = remote_booking(booking_id, identity)
+    if set(data.devices) - set(permitted):
+        raise HTTPException(403, "Tiện ích này chưa được đặt")
+    return send_device_command(room_id, data, identity["user_id"], "BOOKING_REMOTE")
+
+
+def send_device_command(room_id: int, data: DeviceCommandIn, actor: str, event_type: str):
     if not data.devices or set(data.devices) - set(DEVICE_COLUMNS):
         raise HTTPException(400, "Thiết bị hợp lệ: lamp, fan, speaker")
     if FIRESTORE is not None:
@@ -2079,18 +2180,17 @@ def command_devices(room_id: int, data: DeviceCommandIn, identity: dict[str, str
     if FIRESTORE is not None:
         if not fs_room(room_id):
             raise HTTPException(404, "Không tìm thấy phòng")
-        if transport["transport"] != "mqtt" or not transport["published"]:
-            fs_update_room(room_id, {DEVICE_COLUMNS[key]: value for key, value in data.devices.items()})
-            fs_write_device_logs(room_id, data.devices, "ADMIN_COMMAND")
-        fs_add_audit(identity["user_id"], "DEVICE_COMMAND", "room=%s; %s" % (room_id, json.dumps(data.devices)))
+        # Persist the requested state for HTTP-polling controllers as well as MQTT.
+        fs_update_room(room_id, {DEVICE_COLUMNS[key]: value for key, value in data.devices.items()})
+        fs_write_device_logs(room_id, data.devices, event_type)
+        fs_add_audit(actor, "DEVICE_COMMAND", "room=%s; %s" % (room_id, json.dumps(data.devices)))
         return {"ok": True, "room_id": room_id, "devices": data.devices, **transport}
     with db() as c:
         if not c.execute("SELECT id FROM rooms WHERE id=?", (room_id,)).fetchone():
             raise HTTPException(404, "Không tìm thấy phòng")
-        if transport["transport"] != "mqtt" or not transport["published"]:
-            assignments = [DEVICE_COLUMNS[key] + "=?" for key in data.devices]
-            c.execute("UPDATE rooms SET " + ",".join(assignments) + " WHERE id=?", (*[int(v) for v in data.devices.values()], room_id))
-        audit(c, identity["user_id"], "DEVICE_COMMAND", "room=%s; %s" % (room_id, json.dumps(data.devices)))
+        assignments = [DEVICE_COLUMNS[key] + "=?" for key in data.devices]
+        c.execute("UPDATE rooms SET " + ",".join(assignments) + " WHERE id=?", (*[int(v) for v in data.devices.values()], room_id))
+        audit(c, actor, "DEVICE_COMMAND", "room=%s; %s" % (room_id, json.dumps(data.devices)))
     return {"ok": True, "room_id": room_id, "devices": data.devices, **transport}
 
 

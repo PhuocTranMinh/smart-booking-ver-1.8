@@ -22,14 +22,17 @@
 #endif
 
 static QueueHandle_t qrBackendQueue = nullptr;
+static SemaphoreHandle_t qrAuthMutex = nullptr;
 static constexpr size_t QR_BACKEND_TOKEN_MAX = 512;
+static char activeQrToken[QR_BACKEND_TOKEN_MAX] = {0};
 
 struct QrBackendJob {
   char token[QR_BACKEND_TOKEN_MAX];
 };
 
-static uint8_t readControlMask(const String &json) {
-  const int field = json.indexOf("\"control_mask\"");
+static uint8_t readMaskField(const String &json, const char *fieldName) {
+  String fieldTag = String("\"") + fieldName + "\"";
+  const int field = json.indexOf(fieldTag);
   if (field < 0) return 0;
   const int colon = json.indexOf(':', field);
   if (colon < 0) return 0;
@@ -39,6 +42,55 @@ static uint8_t readControlMask(const String &json) {
   if (valueEnd < 0) return 0;
   const long mask = json.substring(colon + 1, valueEnd).toInt();
   return mask >= 0 && mask <= 7 ? (uint8_t)mask : 0;
+}
+
+static String qrRoomStateUrl() {
+  String validateUrl = QR_BACKEND_URL;
+  const int apiPath = validateUrl.indexOf("/api/");
+  if (apiPath < 0) return "";
+  return validateUrl.substring(0, apiPath) + "/api/iot/room-state";
+}
+
+static void clearQrAuthorization() {
+  if (!qrAuthMutex) return;
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  activeQrToken[0] = '\0';
+  applyQrWebState(0);
+  xSemaphoreGive(qrAuthMutex);
+}
+
+static void grantQrAuthorization(const char *token) {
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  strncpy(activeQrToken, token, sizeof(activeQrToken) - 1);
+  activeQrToken[sizeof(activeQrToken) - 1] = '\0';
+  applyQrWebState(0); // QR grants access; the web page chooses the on/off state.
+  xSemaphoreGive(qrAuthMutex);
+}
+
+static bool copyActiveQrToken(char *out, size_t outSize) {
+  if (!qrAuthMutex || !out || outSize == 0) return false;
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  bool present = activeQrToken[0] != '\0';
+  if (present) {
+    strncpy(out, activeQrToken, outSize - 1);
+    out[outSize - 1] = '\0';
+  }
+  xSemaphoreGive(qrAuthMutex);
+  return present;
+}
+
+static void applyWebStateIfTokenMatches(const char *token, uint8_t controlMask, uint8_t stateMask) {
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  if (strcmp(activeQrToken, token) == 0) {
+    applyQrWebState(stateMask & controlMask & 0x07);
+  }
+  xSemaphoreGive(qrAuthMutex);
+}
+
+static void stopQrOutputsIfTokenMatches(const char *token) {
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  if (strcmp(activeQrToken, token) == 0) applyQrWebState(0);
+  xSemaphoreGive(qrAuthMutex);
 }
 
 static void setQrResultLeds(bool accepted) {
@@ -54,9 +106,10 @@ static void qrBackendTask(void *) {
     // The scanner can see one QR for a long time; don't re-check-in a token
     // the backend already accepted (QR check-in tokens are single use).
     if (strcmp(job.token, lastAcceptedToken) == 0) continue;
-    applyQrDeviceMask(0);
+    clearQrAuthorization();
     setQrResultLeds(false); // Red until the backend confirms this QR.
     if (WiFi.status() != WL_CONNECTED) {
+      lastAcceptedToken[0] = '\0';
       Serial.println("[BACKEND] WiFi chưa kết nối; bỏ lượt QR này");
       continue;
     }
@@ -69,6 +122,7 @@ static void qrBackendTask(void *) {
     HTTPClient http;
     http.setTimeout(8000);
     if (!http.begin(tls, QR_BACKEND_URL)) {
+      lastAcceptedToken[0] = '\0';
       Serial.println("[BACKEND] Không mở được kết nối HTTPS");
       continue;
     }
@@ -83,25 +137,79 @@ static void qrBackendTask(void *) {
     if (code == 200) {
       strncpy(lastAcceptedToken, job.token, sizeof(lastAcceptedToken) - 1);
       lastAcceptedToken[sizeof(lastAcceptedToken) - 1] = '\0';
-      const uint8_t permissions = readControlMask(response);
-      applyQrDeviceMask(permissions);
+      const uint8_t permissions = readMaskField(response, "control_mask");
+      grantQrAuthorization(job.token);
       setQrResultLeds(true);
-      Serial.printf("[CHECK-IN] QR hợp lệ; bật thiết bị theo booking, mask=%u\n", permissions);
-      if (!permissions) Serial.println("[CHECK-IN] Booking không có thiết bị được cấp quyền; tất cả ngõ ra tắt");
+      Serial.printf("[CHECK-IN] QR hợp lệ; web được điều khiển mask=%u\n", permissions);
+      if (!permissions) Serial.println("[CHECK-IN] Booking không có tiện ích điều khiển");
+    } else {
+      lastAcceptedToken[0] = '\0';
+      if (code > 0) Serial.println("[CHECK-IN] QR bị từ chối hoặc yêu cầu thất bại");
+      else Serial.printf("[BACKEND] Lỗi kết nối: %s\n", HTTPClient::errorToString(code).c_str());
     }
-    else if (code > 0) Serial.println("[CHECK-IN] QR bị từ chối hoặc yêu cầu thất bại");
-    else Serial.printf("[BACKEND] Lỗi kết nối: %s\n", HTTPClient::errorToString(code).c_str());
+  }
+}
+
+static void qrRoomStateTask(void *) {
+  char token[QR_BACKEND_TOKEN_MAX];
+  uint32_t lastGoodPoll = millis();
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    if (!copyActiveQrToken(token, sizeof(token))) {
+      lastGoodPoll = millis();
+      continue;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+      if (millis() - lastGoodPoll > 15000) stopQrOutputsIfTokenMatches(token);
+      continue;
+    }
+
+    WiFiClientSecure tls;
+    tls.setInsecure();
+    HTTPClient http;
+    http.setTimeout(8000);
+    const String stateUrl = qrRoomStateUrl();
+    if (stateUrl.length() == 0 || !http.begin(tls, stateUrl)) {
+      if (millis() - lastGoodPoll > 15000) stopQrOutputsIfTokenMatches(token);
+      continue;
+    }
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("X-Device-Key", QR_DEVICE_KEY);
+    String body = String("{\"token\":\"") + token + "\"}";
+    int code = http.POST(body);
+    String response = http.getString();
+    http.end();
+    if (code == 200) {
+      const uint8_t permissions = readMaskField(response, "control_mask");
+      const uint8_t state = readMaskField(response, "state_mask");
+      applyWebStateIfTokenMatches(token, permissions, state);
+      lastGoodPoll = millis();
+    } else if (code == 401 || code == 403 || code == 404 || code == 409) {
+      xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+      if (strcmp(activeQrToken, token) == 0) {
+        activeQrToken[0] = '\0';
+        applyQrWebState(0);
+      }
+      xSemaphoreGive(qrAuthMutex);
+      lastGoodPoll = millis();
+    } else if (millis() - lastGoodPoll > 15000) {
+      stopQrOutputsIfTokenMatches(token);
+    }
   }
 }
 
 static bool beginQrBackend() {
+  qrAuthMutex = xSemaphoreCreateMutex();
+  if (!qrAuthMutex) return false;
   pinMode(QR_LED_OK_PIN, OUTPUT);
   pinMode(QR_LED_FAIL_PIN, OUTPUT);
   digitalWrite(QR_LED_OK_PIN, LOW);
   digitalWrite(QR_LED_FAIL_PIN, LOW);
   qrBackendQueue = xQueueCreate(3, sizeof(QrBackendJob));
   if (!qrBackendQueue) return false;
-  return xTaskCreatePinnedToCore(qrBackendTask, "qr-backend", 8192, nullptr, 1, nullptr, 0) == pdPASS;
+  const bool backendTaskStarted = xTaskCreatePinnedToCore(qrBackendTask, "qr-backend", 8192, nullptr, 1, nullptr, 0) == pdPASS;
+  const bool stateTaskStarted = xTaskCreatePinnedToCore(qrRoomStateTask, "qr-room-state", 8192, nullptr, 1, nullptr, 0) == pdPASS;
+  return backendTaskStarted && stateTaskStarted;
 }
 
 // Call from onQrDecoded(); it copies the payload and returns immediately.

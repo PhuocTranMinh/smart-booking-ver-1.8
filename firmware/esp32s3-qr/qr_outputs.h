@@ -32,7 +32,7 @@ static void beginQrOutputs() {
 
 // Apply the permissions returned by the backend: permitted devices turn on,
 // and every device absent from this booking stays off.
-static void applyQrDeviceMask(uint8_t mask) {
+static void applyQrWebState(uint8_t mask) {
   digitalWrite(QR_AUX_LED_PIN, (mask & QR_PERMISSION_LED) ? HIGH : LOW);
   digitalWrite(QR_FAN_DRIVER_PIN, (mask & QR_PERMISSION_FAN) ? HIGH : LOW);
   digitalWrite(QR_RELAY_DRIVER_PIN, (mask & QR_PERMISSION_RELAY) ? QR_RELAY_ON_LEVEL : qrRelayOffLevel);

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#33254b">
 <title>Smart Study Room · HCMUTE</title>
-<link rel="stylesheet" href="/static/visual-refresh.css?v=campus-noticeboard-1">
+<link rel="stylesheet" href="/static/visual-refresh.css?v=campus-noticeboard-remote-1">
 </head><body>
 <section id="login" class="login-screen">
   <div class="login-visual">
@@ -43,7 +43,7 @@
   <div class="section-title"><h2>Phòng trong khuôn viên</h2><span><b id="count">—</b> phòng · Giá theo giờ</span></div>
   <div id="room-list" class="grid" aria-live="polite"></div>
 </section>
-<section id="recent-bookings" class="bottom"><div class="panel booking-panel"><div class="booking-heading"><div><h2>Lịch đặt gần đây</h2></div></div><div id="booking-list"></div><div class="iot"><b>⌁　Phòng thông minh</b><small>Thiết bị IoT được mô phỏng trong bản demo</small></div></div></section>
+<section id="recent-bookings" class="bottom"><div class="panel booking-panel"><div class="booking-heading"><div><h2>Lịch đặt gần đây</h2></div></div><div id="booking-list"></div><section class="remote-panel"><h3>Remote thiết bị</h3><div id="remote-list">Check-in để điều khiển thiết bị đã đặt.</div><button type="button" onclick="loadBookings().catch(e=>toast(e.message))">Cập nhật remote</button></section></div></section>
 </div>
 <section id="campus"><div class="section-title"><h2>Góc khuôn viên</h2><a href="https://maps.google.com/?q=HCMUTE+01+Vo+Van+Ngan" target="_blank" rel="noopener">Xem bản đồ ↗</a></div><div class="campus-gallery"><article><img src="/static/images/campus-center.jpg" alt="Tòa nhà trung tâm HCMUTE"><div><small>TÒA NHÀ TRUNG TÂM</small><b>Không gian HCMUTE</b></div></article><article><img src="/static/images/campus-network-lab.png" alt="Phòng thí nghiệm mạng máy tính HCMUTE"><div><small>PHÒNG THÍ NGHIỆM</small><b>Mạng máy tính</b></div></article><article><img src="/static/images/campus-workshop.jpg" alt="Khu thực hành cơ khí HCMUTE"><div><small>KHU THỰC HÀNH</small><b>Gia công cơ khí</b></div></article></div><small class="image-credit">Ảnh khuôn viên và không gian HCMUTE: Wikimedia Commons, xem nguồn & giấy phép tại <a href="/static/images/SOURCES.md" target="_blank">danh sách ghi công</a>. Ảnh mang tính tham khảo; phòng demo hiển thị theo dữ liệu hệ thống.</small></section>
 <footer><b>SMART STUDY ROOM</b><span>HCMUTE · 01 Võ Văn Ngân, TP. Thủ Đức · Capstone Project II</span></footer>
@@ -58,4 +58,4 @@
 <section class="admin-panel"><h2>Tiện ích thiết bị</h2><p class="admin-amenity-note">Admin có thể bật/tắt và chỉnh phí theo giờ cho đèn, quạt, loa. Khi người dùng chọn tiện ích, phí sẽ được cộng vào booking cùng giá phòng.</p><div id="amenity-admin-list" class="amenity-admin-list"></div></section>
 <section class="admin-panel"><h2>Lịch đặt gần đây</h2><div class="table-wrap"><table><thead><tr><th>Phòng</th><th>Người đặt</th><th>Thời gian</th><th>Trạng thái</th><th>Tiện ích</th><th>Chi phí</th></tr></thead><tbody id="admin-bookings"></tbody></table></div></section>
 <section class="admin-panel"><h2>Audit log gần đây</h2><div class="table-wrap"><table><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Chi tiết</th></tr></thead><tbody id="admin-audit"></tbody></table></div></section><footer>SMART STUDY ROOM <span>HCMUTE · Quản trị phòng học</span></footer>
-</main></div><div id="toast"></div><script src="/static/app.js?v=vn-start-policy-1"></script></body></html>
+</main></div><div id="toast"></div><script src="/static/app.js?v=booking-remote-output-2"></script></body></html>

@@ -259,3 +259,10 @@ td button { margin: 3px 0; }
   .filters { grid-template-columns: 1fr; }
   .chat-scenarios button { padding: 5px; }
 }
+
+.remote-panel { padding-top: 16px; border-top: 2px dashed var(--ink); }
+.remote-panel h3 { margin-bottom: 8px; }
+.remote-panel > button { margin-top: 12px; }
+.remote-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.remote-row span { flex: 1 1 90px; }
+.remote-row button { padding-inline: 10px; }

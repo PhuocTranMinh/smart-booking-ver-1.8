@@ -6,9 +6,9 @@ Sketch hiện tại đã giải mã QR trong `onQrDecoded()`. Header `qr_backend
 
 Mặc định GPIO 1 điều khiển LED xanh (QR hợp lệ), GPIO 2 điều khiển LED đỏ (QR bị từ chối hoặc backend không kết nối được). Mỗi LED cần điện trở nối tiếp khoảng 220–330 Ω: GPIO → điện trở → chân dài LED; chân ngắn LED nối GND. Có thể đổi `QR_LED_OK_PIN` và `QR_LED_FAIL_PIN` ở đầu `qr_backend.h` nếu board đang dùng hai chân đó cho phần khác. LED sẽ tắt lúc khởi động, đỏ trong lúc chờ backend, xanh khi nhận HTTP 200.
 
-## Tự bật thiết bị theo booking
+## Điều khiển từ website
 
-QR chứa token; backend dùng token đó tra booking trong Firestore. Nếu booking có **Đèn**, ESP32 bật LED ở GPIO 41; nếu có **Quạt**, bật ngõ ra quạt ở GPIO 42; nếu có **Loa**, bật ngõ ra relay ở GPIO 47. Thiết bị không có trong booking sẽ tắt. Khi quét QR khác, các ngõ ra tắt trước khi backend kiểm tra booking mới. Sau khi khởi động lại, có thể quét lại QR trong lúc booking vẫn đang CHECKED_IN để lấy lại trạng thái.
+QR chỉ dùng để check-in và cấp quyền booking; nó không tự bật thiết bị. Sau check-in, người đặt mở mục **Remote thiết bị** trên website và bấm Bật/Tắt. ESP32 hỏi backend mỗi 5 giây để đồng bộ: **Đèn** điều khiển LED GPIO 41, **Quạt** điều khiển ngõ ra GPIO 42, **Loa** điều khiển relay GPIO 47. Booking không chọn tiện ích thì website không cho gửi lệnh và ESP32 cũng không bật ngõ ra đó. Khi quét QR khác, trạng thái cũ bị tắt trước khi xác thực. Sau khi khởi động lại, quét lại QR đang CHECKED_IN để nối lại remote.
 
 Các GPIO ngõ ra khai báo ở đầu `qr_outputs.h`; kiểm tra pinout đúng phiên bản board và đổi chân nếu chúng không được đưa ra header hoặc đang được dùng. GPIO chỉ phát tín hiệu logic: LED cần điện trở hạn dòng; quạt cần mạch driver phù hợp; relay cần module driver tương thích mức logic. Mặc định relay active-low; nếu module của bạn active-high, đổi `QR_RELAY_ON_LEVEL` thành `HIGH`. Không nối quạt hoặc cuộn relay trực tiếp vào GPIO. Chỉ dùng tải điện áp thấp trong demo; không đấu điện lưới.
 
@@ -45,6 +45,6 @@ Các GPIO ngõ ra khai báo ở đầu `qr_outputs.h`; kiểm tra pinout đúng 
 
 ## Phản hồi
 
-HTTP `200` nghĩa là backend đã xác thực QR và hoàn tất check-in; `control_mask` trong phản hồi quyết định ngõ ra nào được bật (Đèn→LED, Quạt→quạt, Loa→relay). Mã `4xx` thường là QR hết hạn, không đúng thời gian check-in, đã dùng/bị thu hồi, hoặc booking không còn hợp lệ. Mã `401` là khóa thiết bị sai; `503` là backend chưa có `IOT_DEVICE_KEY`.
+HTTP `200` nghĩa là backend đã xác thực QR và hoàn tất check-in; `control_mask` quyết định thiết bị nào booking có quyền dùng. `/api/iot/room-state` trả `state_mask` theo thao tác trên website; ESP32 bật đúng những ngõ ra này. Mã `4xx` thường là QR hết hạn, check-in chưa tới giờ, hoặc booking không còn hiệu lực. Mã `401` là khóa thiết bị sai; `503` là backend chưa có `IOT_DEVICE_KEY`.
 
 Header mẫu đặt `tls.setInsecure()` để tiện thử với máy chủ HTTPS. Cách này không kiểm tra danh tính chứng thư máy chủ; trước khi dùng thật, thay bằng `tls.setCACert(...)` với CA tin cậy của host. Không dùng HTTP thường cho URL backend vì header thiết bị và QR sẽ đi qua mạng dưới dạng đọc được.
