@@ -68,7 +68,8 @@ ROOM_AMENITIES = {
     "speaker": ("Loa", "Phát âm thanh trong phòng."),
 }
 DEFAULT_AMENITY_RATES = {"lamp": 2000, "fan": 3000, "speaker": 5000}
-DEFAULT_BOOKING_POLICY = {"allowed_durations_minutes": [1, 2, *range(60, 721, 60)]}
+VN_TZ = timezone(timedelta(hours=7))
+DEFAULT_BOOKING_POLICY = {"start_step_minutes": 30, "allowed_durations_minutes": [1, 2, *range(60, 721, 60)]}
 BOOKING_POLICY_CACHE: Optional[dict[str, Any]] = None
 BOOKING_POLICY_CACHE_AT = 0.0
 BOOKING_POLICY_CACHE_LOCK = threading.RLock()
@@ -117,18 +118,16 @@ def get_booking_policy() -> dict[str, Any]:
         try:
             if FIRESTORE is not None:
                 snapshot = FIRESTORE.collection("app_meta").document("booking_policy").get()
-                if snapshot.exists:
-                    raw = snapshot.to_dict() or {}
-                    durations = raw.get("allowed_durations_minutes")
-                    if isinstance(durations, list):
-                        policy["allowed_durations_minutes"] = sorted({int(value) for value in durations})
+                raw = snapshot.to_dict() or {}
             else:
                 with db() as connection:
                     row = connection.execute("SELECT value FROM app_meta WHERE key='booking_policy'").fetchone()
-                if row:
-                    durations = json.loads(row["value"]).get("allowed_durations_minutes")
-                    if isinstance(durations, list):
-                        policy["allowed_durations_minutes"] = sorted({int(value) for value in durations})
+                raw = json.loads(row["value"]) if row else {}
+            if raw.get("start_step_minutes") in (1, 30):
+                policy["start_step_minutes"] = raw["start_step_minutes"]
+            durations = raw.get("allowed_durations_minutes")
+            if isinstance(durations, list):
+                policy["allowed_durations_minutes"] = sorted({int(value) for value in durations})
         except Exception as exc:
             if type(exc).__name__ != "ResourceExhausted":
                 raise
@@ -142,9 +141,9 @@ def get_booking_policy() -> dict[str, Any]:
         return dict(policy)
 
 
-def save_booking_policy(durations: list[int]) -> dict[str, Any]:
+def save_booking_policy(durations: list[int], step: int) -> dict[str, Any]:
     global BOOKING_POLICY_CACHE, BOOKING_POLICY_CACHE_AT
-    policy = {"allowed_durations_minutes": durations, "updated_at": stamp(now())}
+    policy = {"start_step_minutes": step, "allowed_durations_minutes": durations, "updated_at": stamp(now())}
     if FIRESTORE is not None:
         FIRESTORE.collection("app_meta").document("booking_policy").set(policy)
         fs_add_audit("admin", "BOOKING_POLICY_UPDATED", json.dumps(policy, ensure_ascii=False))
@@ -155,16 +154,22 @@ def save_booking_policy(durations: list[int]) -> dict[str, Any]:
                 (json.dumps(policy),),
             )
             audit(connection, "admin", "BOOKING_POLICY_UPDATED", json.dumps(policy, ensure_ascii=False))
-    result = {"allowed_durations_minutes": durations}
+    result = {"start_step_minutes": step, "allowed_durations_minutes": durations}
     with BOOKING_POLICY_CACHE_LOCK:
         BOOKING_POLICY_CACHE = dict(result)
         BOOKING_POLICY_CACHE_AT = time.monotonic()
     return result
 
 
+def is_booking_start_slot(start: datetime, step: int) -> bool:
+    return start.minute % step == 0 and start.second == 0 and start.microsecond == 0
+
+
 def validate_booking_duration(start: datetime, end: datetime) -> None:
-    duration = (end - start).total_seconds() / 60
     policy = get_booking_policy()
+    if not is_booking_start_slot(start, policy["start_step_minutes"]):
+        raise HTTPException(400, "Chọn giờ bắt đầu ở phút 00 hoặc 30, ví dụ 10:00 hoặc 10:30.")
+    duration = (end - start).total_seconds() / 60
     if not duration.is_integer() or int(duration) not in policy["allowed_durations_minutes"]:
         raise HTTPException(
             400,
@@ -1014,12 +1019,14 @@ def fs_create_booking(data: "BookingIn", identity: dict[str, str], start: dateti
         room_cost = round(int(room.get("hourly_rate", 0)) * duration_hours)
         amenity_cost = sum(int(item["cost"]) for item in amenity_charges)
         cost = room_cost + amenity_cost
+        created_at = now()
         booking = {
             "id": booking_id, "room_id": data.room_id, "user_id": identity["user_id"],
             "start": stamp(start), "end": stamp(end), "people": data.people,
             "room_cost": room_cost, "amenity_cost": amenity_cost, "amenity_charges": amenity_charges,
             "cost": cost, "status": "CONFIRMED", "qr_exp": stamp(expiration), "amenities": amenities,
-            "created": stamp(now()),
+            "created": audit_timestamp(created_at),
+            "created_vn": created_at.astimezone(VN_TZ).isoformat(timespec="microseconds"),
         }
         transaction.create(booking_ref, booking)
         transaction.create(qr_ref, {
@@ -1555,13 +1562,16 @@ def booking_policy(identity: dict[str, str] = Depends(current_user)):
 @app.patch("/api/admin/booking-policy")
 def update_booking_policy(values: dict[str, Any], identity: dict[str, str] = Depends(current_user)):
     require_admin(identity["role"])
-    if set(values) != {"allowed_durations_minutes"}:
+    if set(values) not in ({"allowed_durations_minutes"}, {"allowed_durations_minutes", "start_step_minutes"}):
         raise HTTPException(400, "Hãy chọn các thời lượng thuê được phép")
     durations = values["allowed_durations_minutes"]
     valid_durations = {1, 2, *range(60, 721, 60)}
     if not isinstance(durations, list) or not durations or any(type(value) is not int or value not in valid_durations for value in durations):
         raise HTTPException(400, "Chỉ chọn 1–2 phút để thử hoặc thời lượng nguyên tiếng từ 1 đến 12 tiếng")
-    return {"ok": True, **save_booking_policy(sorted(set(durations)))}
+    step = values.get("start_step_minutes", get_booking_policy()["start_step_minutes"])
+    if type(step) is not int or step not in (1, 30):
+        raise HTTPException(400, "Bước giờ bắt đầu phải là 1 hoặc 30 phút")
+    return {"ok": True, **save_booking_policy(sorted(set(durations)), step)}
 
 
 @app.get("/api/admin/amenities")
@@ -1712,17 +1722,12 @@ def list_bookings(identity: dict[str, str] = Depends(current_user)):
                 print("Firestore booking list throttled: quota exceeded", flush=True)
                 raise HTTPException(503, "Firestore đang giới hạn lượt đọc. Thử tải lại sau ít phút.") from exc
             raise
-        # Keep actionable bookings at the top so their QR remains easy to reopen.
-        status_order = {"CONFIRMED": 0, "CHECKED_IN": 1}
-        items.sort(key=lambda booking: (
-            status_order.get(booking.get("status"), 2),
-            booking.get("start", "") if booking.get("status") in status_order else booking.get("start", ""),
-        ))
+        items.sort(key=lambda item: (parse_dt(item["created"]), item["id"]), reverse=True)
         return [booking_view(item) for item in items[:50]]
     with db() as c:
         rows = c.execute(
             "SELECT * FROM bookings WHERE user_id=? "
-            "ORDER BY CASE status WHEN 'CONFIRMED' THEN 0 WHEN 'CHECKED_IN' THEN 1 ELSE 2 END, start ASC",
+            "ORDER BY created DESC, id DESC",
             (identity["user_id"],),
         ).fetchall()
         return [booking_view(r) for r in rows]
@@ -1809,6 +1814,43 @@ def cancel_booking(booking_id: str, identity: dict[str, str] = Depends(current_u
 
 @app.post("/api/qr/validate")
 def validate_qr(data: QRIn, identity: dict[str, str] = Depends(current_user)):
+    return _validate_qr(data, identity, activate_devices=True)
+
+
+def booking_control_mask(booking: dict[str, Any]) -> int:
+    """Map booked amenities to the three local ESP32 outputs."""
+    charges = booking.get("amenity_charges") or []
+    names = booking.get("amenities") or []
+    if isinstance(charges, str):
+        try:
+            charges = json.loads(charges)
+        except (TypeError, json.JSONDecodeError):
+            charges = []
+    if isinstance(names, str):
+        try:
+            names = json.loads(names)
+        except (TypeError, json.JSONDecodeError):
+            names = []
+    keys = set()
+    if isinstance(charges, list):
+        for item in charges:
+            if isinstance(item, dict):
+                keys.update(str(item.get(key, "")).strip().casefold() for key in ("id", "name"))
+    if isinstance(names, list):
+        keys.update(str(name).strip().casefold() for name in names)
+
+    mask = 0
+    if keys & {"lamp", "led", "đèn", "den"}:
+        mask |= 1 << 0
+    if keys & {"fan", "quạt", "quat"}:
+        mask |= 1 << 1
+    # The project books a speaker amenity; its authorized local output is the relay.
+    if keys & {"speaker", "loa", "relay"}:
+        mask |= 1 << 2
+    return mask
+
+
+def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
     payload = decode_token(data.token)
     if now() > parse_dt(payload.get("exp", "")):
         raise HTTPException(403, "QR đã hết hạn")
@@ -1828,12 +1870,14 @@ def validate_qr(data: QRIn, identity: dict[str, str] = Depends(current_user)):
                 raise HTTPException(404, "Không tìm thấy booking phù hợp")
             if identity["role"] != "admin" and row.get("user_id") != identity["user_id"]:
                 raise HTTPException(403, "QR không thuộc booking của tài khoản này")
-            if row.get("status") != "CONFIRMED":
+            reauthorize_active_booking = not activate_devices and row.get("status") == "CHECKED_IN"
+            if row.get("status") != "CONFIRMED" and not reauthorize_active_booking:
                 raise HTTPException(409, "Booking không còn ở trạng thái CONFIRMED")
             qr_snapshot = fs_transaction_get_one(transaction, qr_ref)
             if qr_snapshot is not None and qr_snapshot.exists:
                 qr_record = qr_snapshot.to_dict() or {}
-                if qr_record.get("token_status") != "ACTIVE":
+                reusable_used_token = reauthorize_active_booking and qr_record.get("token_status") == "USED"
+                if qr_record.get("token_status") != "ACTIVE" and not reusable_used_token:
                     raise HTTPException(409, "QR đã được dùng hoặc bị vô hiệu hóa")
                 if qr_record.get("room_id") != data.room_id or not hmac.compare_digest(str(qr_record.get("token_hash", "")), supplied_token_hash):
                     raise HTTPException(400, "QR không khớp với booking hoặc phòng này")
@@ -1844,13 +1888,15 @@ def validate_qr(data: QRIn, identity: dict[str, str] = Depends(current_user)):
             room_snapshot = fs_transaction_get_one(transaction, room_ref)
             if room_snapshot is None or not room_snapshot.exists:
                 raise HTTPException(404, "Không tìm thấy phòng")
+            if reauthorize_active_booking:
+                return row
             event_at = now()
             transaction.update(booking_ref, {"status": "CHECKED_IN"})
             if qr_snapshot is not None and qr_snapshot.exists:
                 transaction.update(qr_ref, {"token_status": "USED", "used_at": audit_timestamp(event_at)})
             transaction.set(fs_booking_event_ref(row["id"], "CHECKED_IN", event_at), {
                 "booking_id": row["id"], "event": "CHECKED_IN", "at": audit_timestamp(event_at),
-                "detail": "QR hợp lệ; gửi lệnh bật đèn, quạt, loa",
+                "detail": "QR hợp lệ; " + ("gửi lệnh thiết bị" if activate_devices else "bật ngõ ra theo tiện ích booking"),
             })
             transaction.update(room_ref, {"occupied": True})
             audit_ref = FIRESTORE.collection("audit").document(audit_document_id(event_at))
@@ -1858,36 +1904,52 @@ def validate_qr(data: QRIn, identity: dict[str, str] = Depends(current_user)):
             return row
 
         row = checkin(FIRESTORE.transaction())
-        transport = publish_room_command(data.room_id, {"lamp": True, "fan": True, "speaker": True})
-        if transport["transport"] != "mqtt" or not transport["published"]:
-            fs_update_room(data.room_id, {"light_on": True, "fan_on": True, "speaker_on": True})
-        return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "devices": {"lamp": True, "fan": True, "speaker": True}, **transport}
+        control_mask = booking_control_mask(row)
+        transport = {"transport": "esp32-local-outputs", "published": False}
+        devices = {}
+        if activate_devices:
+            devices = {"lamp": True, "fan": True, "speaker": True}
+            transport = publish_room_command(data.room_id, devices)
+            if transport["transport"] != "mqtt" or not transport["published"]:
+                fs_update_room(data.room_id, {"light_on": True, "fan_on": True, "speaker_on": True})
+        return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask, "devices": devices, **transport}
     with db() as c:
         row = c.execute("SELECT * FROM bookings WHERE id=?", (payload.get("booking_id"),)).fetchone()
         if not row or row["room_id"] != data.room_id:
             raise HTTPException(404, "Không tìm thấy booking phù hợp")
         if identity["role"] != "admin" and row["user_id"] != identity["user_id"]:
             raise HTTPException(403, "QR không thuộc booking của tài khoản này")
-        if row["status"] != "CONFIRMED":
+        reauthorize_active_booking = not activate_devices and row["status"] == "CHECKED_IN"
+        if row["status"] != "CONFIRMED" and not reauthorize_active_booking:
             raise HTTPException(409, "Booking không còn ở trạng thái CONFIRMED")
         if now() < parse_dt(row["start"]) - timedelta(minutes=15):
             raise HTTPException(403, "Check-in quá sớm")
         if now() > parse_dt(row["end"]) + timedelta(minutes=15):
             raise HTTPException(403, "Đã quá thời gian check-in")
+        if reauthorize_active_booking:
+            control_mask = booking_control_mask(dict(row))
+            return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask,
+                    "devices": {}, "transport": "esp32-local-outputs", "published": False}
         c.execute("BEGIN IMMEDIATE")
         c.execute("UPDATE bookings SET status='CHECKED_IN' WHERE id=? AND status='CONFIRMED'", (row["id"],))
         if c.execute("SELECT changes()").fetchone()[0] == 0:
             c.execute("ROLLBACK")
             raise HTTPException(409, "Booking đã được xử lý")
         c.execute("UPDATE rooms SET occupied=1 WHERE id=?", (data.room_id,))
-        c.execute("INSERT INTO events(booking_id,event,at,detail) VALUES(?,?,?,?)", (row["id"], "CHECKED_IN", stamp(now()), "QR hợp lệ; bật thiết bị mô phỏng"))
+        event_detail = "QR hợp lệ; " + ("bật thiết bị mô phỏng" if activate_devices else "bật ngõ ra theo tiện ích booking")
+        c.execute("INSERT INTO events(booking_id,event,at,detail) VALUES(?,?,?,?)", (row["id"], "CHECKED_IN", stamp(now()), event_detail))
         audit(c, row["user_id"], "CHECK_IN", row["id"])
         c.execute("COMMIT")
-    transport = publish_room_command(data.room_id, {"lamp": True, "fan": True, "speaker": True})
-    if transport["transport"] != "mqtt" or not transport["published"]:
-        with db() as c:
-            c.execute("UPDATE rooms SET light_on=1,fan_on=1,speaker_on=1 WHERE id=?", (data.room_id,))
-    return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "devices": {"lamp": True, "fan": True, "speaker": True}, **transport}
+    control_mask = booking_control_mask(dict(row))
+    transport = {"transport": "esp32-local-outputs", "published": False}
+    devices = {}
+    if activate_devices:
+        devices = {"lamp": True, "fan": True, "speaker": True}
+        transport = publish_room_command(data.room_id, devices)
+        if transport["transport"] != "mqtt" or not transport["published"]:
+            with db() as c:
+                c.execute("UPDATE rooms SET light_on=1,fan_on=1,speaker_on=1 WHERE id=?", (data.room_id,))
+    return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask, "devices": devices, **transport}
 
 
 @app.post("/api/iot/qr/validate")
@@ -1924,10 +1986,13 @@ def validate_qr_from_device(
         if not booking_row:
             raise HTTPException(404, "Không tìm thấy booking phù hợp")
         room_id = int(booking_row["room_id"])
-    # Reuse the same transactional check-in path as web validation so token,
-    # time window, booking status, Firestore state, audit, and device commands
-    # stay consistent.
-    result = validate_qr(QRIn(token=data.token, room_id=room_id), {"role": "admin", "user_id": "iot-controller"})
+    # Reuse the transactional check-in path as web validation, but return only
+    # the booked control permissions; the ESP32 switches its local outputs.
+    result = _validate_qr(
+        QRIn(token=data.token, room_id=room_id),
+        {"role": "admin", "user_id": "iot-controller"},
+        activate_devices=False,
+    )
     return {**result, "room_id": room_id}
 
 
@@ -2135,7 +2200,7 @@ def groq_parse_booking_request(message: str, rooms: list[dict[str, Any]]) -> Opt
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         return None
-    today = now().astimezone().date().isoformat()
+    today = now().astimezone(VN_TZ).date().isoformat()
     room_context = [
         {"name": room.get("name"), "capacity": room.get("capacity"), "amenities": room.get("amenities", [])}
         for room in rooms
@@ -2411,7 +2476,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
                 normalized,
             )
             if english_weekday and not explicit_date_in_message:
-                local_today_for_weekday = now().astimezone().date()
+                local_today_for_weekday = now().astimezone(VN_TZ).date()
                 target_weekday = weekday_names[english_weekday.group(2)]
                 weekday_offset = (target_weekday - local_today_for_weekday.weekday()) % 7
                 if english_weekday.group(1) == "next":
@@ -2460,7 +2525,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         items = sorted(items, key=lambda booking: booking.get("created", ""), reverse=True)[:5]
         if not items:
             return _logged_chat_reply({"reply": "Bạn chưa có booking nào."})
-        lines = ["• #%s · phòng %s · %s · %s" % (b["id"][:8], b["room_id"], b["status"], parse_dt(b["start"]).astimezone().strftime("%d/%m %H:%M")) for b in items]
+        lines = ["• #%s · phòng %s · %s · %s" % (b["id"][:8], b["room_id"], b["status"], parse_dt(b["start"]).astimezone(VN_TZ).strftime("%d/%m %H:%M")) for b in items]
         return _logged_chat_reply({"reply": "Booking gần đây của bạn:\n" + "\n".join(lines)})
     if re.search(r"(hủy|huy).*(booking|đặt phòng|phòng)|((booking|đặt phòng).*(hủy|huy))", normalized):
         state.pop("pending_confirm", None)
@@ -2475,7 +2540,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             except HTTPException as exc:
                 return _logged_chat_reply({"reply": "Mình chưa thể hủy booking: " + str(exc.detail)})
         if items:
-            return _logged_chat_reply({"reply": "Bạn có nhiều booking chưa check-in. Hãy gửi 8 ký tự đầu của mã booking muốn hủy:\n" + "\n".join("• #%s · phòng %s · %s" % (b["id"][:8], b["room_id"], parse_dt(b["start"]).astimezone().strftime("%d/%m %H:%M")) for b in items[:6])})
+            return _logged_chat_reply({"reply": "Bạn có nhiều booking chưa check-in. Hãy gửi 8 ký tự đầu của mã booking muốn hủy:\n" + "\n".join("• #%s · phòng %s · %s" % (b["id"][:8], b["room_id"], parse_dt(b["start"]).astimezone(VN_TZ).strftime("%d/%m %H:%M")) for b in items[:6])})
         return _logged_chat_reply({"reply": "Hiện không có booking CONFIRMED nào để hủy."})
     if re.search(r"(dịch vụ|bạn.*giúp.*gì|bạn làm được gì|có thể giúp|có những chức năng gì|cách đặt|check.?in.*qr)", normalized):
         state.pop("pending_confirm", None)
@@ -2586,7 +2651,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     elif state.get("local_booking_flow") and not state.get("people") and english_number_value is not None:
         state["people"] = english_number_value
 
-    local_today = now().astimezone().date()
+    local_today = now().astimezone(VN_TZ).date()
     requested_date = None
     relative = re.search(r"\b(hôm nay|hom nay|ngày mai|ngay mai|mai|ngày kia|ngay kia|mốt|mot)\b", normalized)
     if relative:
@@ -2720,6 +2785,14 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         return _logged_chat_reply({"reply": "Bạn muốn đặt phòng ngày nào? Hãy ghi ngày/tháng/năm hoặc nói hôm nay/ngày mai.", "needs": ["date"]})
     if not state.get("time"):
         return _logged_chat_reply({"reply": "Bạn muốn bắt đầu lúc mấy giờ? Ví dụ 14:30.", "needs": ["time"]})
+    start_clock = datetime.strptime(state["time"], "%H:%M")
+    if not is_booking_start_slot(start_clock, booking_policy["start_step_minutes"]):
+        for key in ("time", "start", "end", "pending_confirm"):
+            state.pop(key, None)
+        reply = ("Please choose a start time on the hour or half hour, such as 10:00 AM or 10:30 AM."
+                 if state.get("language") == "en" else
+                 "Bạn chọn giờ bắt đầu ở phút 00 hoặc 30 nhé, ví dụ 10:00 hoặc 10:30.")
+        return _logged_chat_reply({"reply": reply, "needs": ["time"]})
     if not state.get("duration_minutes"):
         reply = ("How long would you like to use the room? Choose: " + booking_duration_labels(booking_policy, True) + "."
                  if state.get("language") == "en" else
@@ -2731,8 +2804,8 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
                  if state.get("language") == "en" else
                  "Bạn hãy chọn một thời lượng có sẵn: " + booking_duration_labels(booking_policy) + ".")
         return _logged_chat_reply({"reply": reply, "needs": ["duration"]})
-    start_local = datetime.combine(date.fromisoformat(state["date"]), datetime.strptime(state["time"], "%H:%M").time()).astimezone()
-    if start_local <= now().astimezone():
+    start_local = datetime.combine(date.fromisoformat(state["date"]), start_clock.time(), tzinfo=VN_TZ)
+    if start_local <= now().astimezone(VN_TZ):
         state.pop("time", None); state.pop("start", None); state.pop("end", None); state.pop("pending_confirm", None)
         return _logged_chat_reply({"reply": "Giờ bắt đầu đó đã qua. Hãy chọn một giờ trong tương lai (hoặc đổi sang ngày khác).", "needs": ["time"]})
     state["start"] = start_local.astimezone(timezone.utc)
@@ -2771,8 +2844,8 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             candidates = ", ".join(room.get("name", "Phòng") for room in amenity_rooms)
             reason = f"Không có phòng tên/loại '{room_filter}' thỏa các yêu cầu này. Phòng phù hợp về sức chứa và tiện ích hiện có: {candidates}."
         else:
-            period_start = state["start"].astimezone().strftime("%d/%m %H:%M")
-            period_end = state["end"].astimezone().strftime("%d/%m %H:%M")
+            period_start = state["start"].astimezone(VN_TZ).strftime("%d/%m %H:%M")
+            period_end = state["end"].astimezone(VN_TZ).strftime("%d/%m %H:%M")
             booked_names = ", ".join(room.get("name", "Phòng") for room in matching_rooms)
             reason = f"Có {len(matching_rooms)} phòng đáp ứng sức chứa và tiện ích ({booked_names}), nhưng tất cả đã có booking trùng khung {period_start}–{period_end}. Hãy đổi ngày/giờ hoặc bỏ bớt tiện ích để tìm thêm lựa chọn."
         return _logged_chat_reply({"reply": reason, "rooms": []})
@@ -2786,14 +2859,14 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         if state.get("language") == "en":
             lines = [f"• {item['name']} — up to {item['capacity']} people; room {round(item.get('hourly_rate', 0) * duration_hours):,} VND" for item in choices]
             reply = (f"I found {len(choices)} available room(s) for {state['people']} people on "
-                     f"{state['start'].astimezone():%d/%m/%Y}, {state['start'].astimezone():%H:%M}–"
-                     f"{state['end'].astimezone():%H:%M}:\n"
+                     f"{state['start'].astimezone(VN_TZ):%d/%m/%Y}, {state['start'].astimezone(VN_TZ):%H:%M}–"
+                     f"{state['end'].astimezone(VN_TZ):%H:%M}:\n"
                      + "\n".join(lines) + "\nReply with a room code (for example, D102) to continue.")
         else:
             lines = [f"• {item['name']} — tối đa {item['capacity']} người; tiền phòng {round(item.get('hourly_rate', 0) * duration_hours):,}₫" for item in choices]
             reply = (f"Có {len(choices)} phòng còn trống cho {state['people']} người ngày "
-                     f"{state['start'].astimezone():%d/%m/%Y}, {state['start'].astimezone():%H:%M}–"
-                     f"{state['end'].astimezone():%H:%M}:\n"
+                     f"{state['start'].astimezone(VN_TZ):%d/%m/%Y}, {state['start'].astimezone(VN_TZ):%H:%M}–"
+                     f"{state['end'].astimezone(VN_TZ):%H:%M}:\n"
                      + "\n".join(lines) + "\nBạn nhắn mã phòng (ví dụ D102) để tiếp tục nhé.")
         return _logged_chat_reply({"reply": reply, "rooms": choices, "needs": ["room"]})
 
@@ -2822,7 +2895,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
                   if state.get("language") == "en" else
                   f"{room['name']} còn trống. Giá tiện ích theo giờ: {amenity_prices_vi}.{suggested_vi} Hãy nhắn đèn, quạt, loa hoặc ‘không cần’ để bỏ qua.")
         return _logged_chat_reply({"reply": prompt, "rooms": [room], "needs": ["amenities"]})
-    start_local, end_local = state["start"].astimezone(), state["end"].astimezone()
+    start_local, end_local = state["start"].astimezone(VN_TZ), state["end"].astimezone(VN_TZ)
     if state.get("language") == "en":
         summary = (f"{room['name']} for {state['people']} people on {start_local:%d/%m/%Y}, "
                    f"{start_local:%H:%M}–{end_local:%H:%M}; room {state['room_cost']:,} VND + amenities {state['amenity_cost']:,} VND, total {state['cost']:,} VND. "
@@ -2957,7 +3030,6 @@ def admin_bookings(identity: dict[str, str] = Depends(current_user)):
     if FIRESTORE is not None:
         rooms_by_id = {r["id"]: r["name"] for r in fs_rooms()}
         items = [dict(booking_view(b), room_name=rooms_by_id.get(b.get("room_id"), "Phòng")) for b in fs_bookings(limit=100)]
-        items.sort(key=lambda booking: booking.get("start", ""))
         return items
     with db() as c:
-        return [dict(booking_view(r), room_name=r["room_name"]) for r in c.execute("SELECT b.*,r.name room_name FROM bookings b JOIN rooms r ON r.id=b.room_id ORDER BY b.start ASC LIMIT 100").fetchall()]
+        return [dict(booking_view(r), room_name=r["room_name"]) for r in c.execute("SELECT b.*,r.name room_name FROM bookings b JOIN rooms r ON r.id=b.room_id ORDER BY b.created DESC, b.id DESC LIMIT 100").fetchall()]
