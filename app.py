@@ -1422,6 +1422,17 @@ def sign_payload(payload: dict[str, Any]) -> str:
     return f"{body}.{mac}"
 
 
+def firestore_qr_booking_ref(booking_id: str):
+    """Resolve the signed UUID against either historical document ID format."""
+    bookings = FIRESTORE.collection("bookings")
+    ref = bookings.document(booking_id)
+    snapshot = ref.get()
+    if not snapshot.exists and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", booking_id):
+        ref = bookings.document(uuid.UUID(booking_id).hex)
+        snapshot = ref.get()
+    return ref, snapshot
+
+
 def decode_token(token: str) -> dict[str, Any]:
     try:
         parts = token.split(".")
@@ -1802,9 +1813,9 @@ def validate_qr(data: QRIn, identity: dict[str, str] = Depends(current_user)):
     if now() > parse_dt(payload.get("exp", "")):
         raise HTTPException(403, "QR đã hết hạn")
     if FIRESTORE is not None:
-        booking_ref = FIRESTORE.collection("bookings").document(payload.get("booking_id", ""))
+        booking_ref, _ = firestore_qr_booking_ref(payload["booking_id"])
         room_ref = FIRESTORE.collection("rooms").document(str(data.room_id))
-        qr_ref = FIRESTORE.collection("qr_tokens").document(payload.get("booking_id", ""))
+        qr_ref = FIRESTORE.collection("qr_tokens").document(booking_ref.id)
         supplied_token_hash = hashlib.sha256(data.token.encode()).hexdigest()
 
         @firestore.transactional
@@ -1900,7 +1911,7 @@ def validate_qr_from_device(
     # Compact QR v2 signs the booking ID and expiry, not a room ID. Resolve
     # its room on the server so the board never supplies a trusted room value.
     if FIRESTORE is not None:
-        booking_snapshot = FIRESTORE.collection("bookings").document(booking_id).get()
+        _, booking_snapshot = firestore_qr_booking_ref(booking_id)
         if not booking_snapshot.exists:
             raise HTTPException(404, "Không tìm thấy booking phù hợp")
         try:
