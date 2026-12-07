@@ -41,8 +41,9 @@ Không cần kích hoạt `.venv` bằng `Activate.ps1`. Mở http://127.0.0.1:8
 - `POST /api/chat` với `{ "message": "phòng 4 người ngày mai lúc 14h trong 2 tiếng", "session_id": "demo" }`
 - `GET /api/qr/image?token=...`, `POST /api/qr/validate`
 - `GET/POST /api/bookings/{booking_id}/remote` cho người đặt điều khiển tiện ích đã đặt sau khi check-in; giao diện nằm trong mục **Remote thiết bị**.
-- `POST /api/iot/qr/validate` dùng cho ESP32; cần header `X-Device-Key` khớp biến môi trường `IOT_DEVICE_KEY`, body `{ "token": "..." }`. QR được backend đối chiếu với booking trong Firestore và response có `control_mask`: bit 0 cấp LED cho tiện ích Đèn, bit 1 cấp quạt cho Quạt, bit 2 cấp relay cho Loa.
+- `POST /api/iot/qr/validate` dùng cho ESP32; cần header `X-Device-Key` khớp biến môi trường `IOT_DEVICE_KEY`, body `{ "token": "...", "selected_room_id": 1 }`. Backend chỉ check-in nếu QR thuộc phòng đang chọn; response có `control_mask` theo tiện ích đã đặt.
 - `POST /api/iot/room-state` nhận cùng token và khóa thiết bị, chỉ trả trạng thái web cho booking đã check-in và còn hiệu lực. ESP32 gọi định kỳ để đồng bộ thao tác Bật/Tắt trên mục Remote thiết bị.
+- `GET /api/iot/rooms` trả danh sách phòng cho nút chọn phòng trên ESP32; endpoint cần `X-Device-Key`.
 - `POST /api/iot/telemetry` nhận HTTP telemetry mô phỏng; payload có thể gồm `devices: {"lamp": true, "fan": false, "speaker": true}`.
 - `POST /api/admin/rooms/{id}/devices` để Admin cập nhật trạng thái thiết bị; backend gửi lệnh MQTT nếu có broker, nếu không thì cập nhật mô phỏng HTTP.
 - `GET /api/admin/bookings`, `GET /api/admin/audit`, `GET /api/admin/devices`, `GET/PATCH /api/admin/amenities`, `PUT /api/admin/rooms/{id}/amenities`, `PATCH /api/admin/rooms/{id}`, `PATCH /api/admin/devices/{room_id}/{device}`
@@ -51,7 +52,7 @@ Ngày giờ API dùng ISO 8601. Khi chưa đặt credential Firebase, app dùng 
 
 ### ESP32-S3 quét QR và xác thực qua backend
 
-Đặt `IOT_DEVICE_KEY` thành một chuỗi bí mật dài trên backend, khởi động lại dịch vụ, rồi xem [hướng dẫn nối sketch ESP32](firmware/esp32s3-qr/README.md). ESP32 gửi token QR lên `/api/iot/qr/validate`; backend xác minh QR và booking, sau đó ESP32 đồng bộ trạng thái từ **Remote thiết bị** qua `/api/iot/room-state`. Không đưa khóa backend vào JavaScript của website hay chia sẻ công khai sketch đã điền khóa. Dùng URL HTTPS cho backend.
+Đặt `IOT_DEVICE_KEY` thành một chuỗi bí mật dài trên backend, khởi động lại dịch vụ, rồi xem [hướng dẫn firmware ESP32](firmware/esp32s3-qr/README.md). Một nút trên board chuyển phòng và in tên phòng lên Serial Monitor; backend chỉ chấp nhận QR khớp phòng đang chọn. Sau check-in, ESP32 đồng bộ trạng thái từ **Remote thiết bị** qua `/api/iot/room-state`. Không đưa khóa backend vào JavaScript của website hay chia sẻ công khai sketch đã điền khóa. Dùng URL HTTPS cho backend.
 
 ### Cấu hình Firebase/Firestore
 

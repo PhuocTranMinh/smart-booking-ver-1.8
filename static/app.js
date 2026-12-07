@@ -38,8 +38,8 @@ function login(){setAuthMode('login');submitAuth()}
 function acceptLogin(result){token=result.token;identity=result.user;localStorage.setItem('room-token',token);showApp()}
 function showApp(){if(!identity)return;$('#login').hidden=true;$('#app').hidden=false;$('#signed-user').textContent=`${identity.name} · ${identity.role==='admin'?'Administrator':'User'}`;$('#role-caption').textContent=identity.role==='admin'?'Bảng điều khiển quản trị':'Đặt phòng học thông minh';$('#user-app').hidden=identity.role==='admin';$('#admin-app').hidden=identity.role!=='admin';if(identity.role==='admin'){if(userTimer)clearInterval(userTimer);if(adminTimer)clearInterval(adminTimer);loadAdmin();loadAdminBookingPolicy();adminTimer=setInterval(()=>{loadAdmin();loadAdminBookingPolicy()},30000)}else{if(adminTimer)clearInterval(adminTimer);if(userTimer)clearInterval(userTimer);loadAmenities();loadBookingPolicy().then(loadRooms).catch(e=>toast(e.message));userTimer=setInterval(()=>{loadBookings().catch(()=>{});loadBookingPolicy().catch(()=>{})},30000)}}
 async function restoreSession(){if(!token)return;try{identity=await req('/auth/me');showApp()}catch{localStorage.removeItem('room-token');token=''}}
-function logout(){$('#remote-list').replaceChildren();if(adminTimer)clearInterval(adminTimer);if(userTimer)clearInterval(userTimer);localStorage.removeItem('room-token');token='';identity=null;$('#app').hidden=true;$('#login').hidden=false;setAuthMode('login')}
-async function loadRooms(){try{const all=await req('/rooms');$('#count').textContent=all.length;await loadBookings();if(!$('#duration').value){$('#room-list').innerHTML='<p class="empty">Chọn ngày, giờ và thời lượng rồi bấm “Tìm phòng” để xem phòng còn trống.</p>';return}const t=times();if(new Date(t.start)<=new Date()){toast('Ngày và giờ bắt đầu phải ở trong tương lai.');return}availableRooms=await req(`/availability?start=${encodeURIComponent(t.start)}&end=${encodeURIComponent(t.end)}&people=${$('#people').value}`);renderAvailableRooms()}catch(e){toast(e.message)}}
+function logout(){setRemoteRooms([]);if(adminTimer)clearInterval(adminTimer);if(userTimer)clearInterval(userTimer);localStorage.removeItem('room-token');token='';identity=null;$('#app').hidden=true;$('#login').hidden=false;setAuthMode('login')}
+async function loadRooms(){try{const session=token;const all=await req('/rooms');if(token!==session)return;setRemoteRooms(all);$('#count').textContent=all.length;await loadBookings();if(!$('#duration').value){$('#room-list').innerHTML='<p class="empty">Chọn ngày, giờ và thời lượng rồi bấm “Tìm phòng” để xem phòng còn trống.</p>';return}const t=times();if(new Date(t.start)<=new Date()){toast('Ngày và giờ bắt đầu phải ở trong tương lai.');return}availableRooms=await req(`/availability?start=${encodeURIComponent(t.start)}&end=${encodeURIComponent(t.end)}&people=${$('#people').value}`);renderAvailableRooms()}catch(e){toast(e.message)}}
 function durationChoices(){return [1,2,...Array.from({length:12},(_,i)=>(i+1)*60)]}
 function durationLabel(minutes){return minutes<60?`${minutes} phút (test)`: `${minutes/60} tiếng`}
 function renderDurationOptions(){const select=$('#duration'),old=Number(select.value),values=(bookingPolicy.allowed_durations_minutes||durationChoices()).map(Number);select.innerHTML='<option value="" selected disabled>Chọn thời lượng</option>'+values.map(minutes=>`<option value="${minutes}">${durationLabel(minutes)}</option>`).join('');if(values.includes(old))select.value=String(old)}
@@ -50,7 +50,7 @@ async function book(id,name){if(!availableAmenities.length)await loadAmenities()
 async function completeBooking(id,name,amenity_ids,modal){const confirm=modal.querySelector('.amenity-confirm');confirm.disabled=true;confirm.textContent='Đang đặt…';try{const b=await req('/bookings',{method:'POST',body:JSON.stringify({room_id:id,...times(),people:+$('#people').value,amenity_ids,user_id:'demo-user',idempotency_key:crypto.randomUUID()})});modal.remove();toast(`Đã đặt ${name} · tổng ${Number(b.cost).toLocaleString('vi-VN')}₫`);showQR(b);await loadRooms()}catch(e){confirm.disabled=false;confirm.textContent='Xác nhận đặt phòng';toast(e.message)}}
 function showQR(b){const m=document.createElement('div');m.className='modal';const qrUrl=`${API}/qr/image?token=${encodeURIComponent(b.qr_token)}`;m.innerHTML=`<div class="modal-card qr-modal"><button class="close" aria-label="Đóng">×</button><h2>Mã QR check-in</h2><p>Đưa mã này cho admin quét khi đến phòng.</p><img class="qr-large" src="${qrUrl}" alt="Mã QR check-in"><a class="primary qr-download" href="${qrUrl}" download="check-in-${b.id}.png">Tải mã QR</a><button class="qr-dismiss">Đóng</button></div>`;const close=()=>{m.remove();document.removeEventListener('keydown',onKey)},onKey=e=>{if(e.key==='Escape')close()};m.querySelector('.close').addEventListener('click',close);m.querySelector('.qr-dismiss').addEventListener('click',close);m.addEventListener('click',e=>{if(e.target===m)close()});document.addEventListener('keydown',onKey);document.body.append(m)}
 async function checkin(token,room,button){try{await req('/qr/validate',{method:'POST',body:JSON.stringify({token,room_id:room})});button.textContent='Đã check-in · Thiết bị đã bật';button.disabled=true;loadRooms()}catch(e){toast(e.message)}}
-async function loadBookings(){const session=token;const a=await req('/bookings');if(token!==session)return;renderRemotes(a);$('#booking-list').innerHTML=a.length?a.slice(0,4).map(b=>`<div class="booking"><div><b>Phòng #${b.room_id}</b><small>${new Date(b.start).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',day:'2-digit',month:'short'})} · tổng ${Number(b.cost).toLocaleString('vi-VN')}₫</small><small>Phòng ${Number(b.room_cost||b.cost).toLocaleString('vi-VN')}₫ + tiện ích ${Number(b.amenity_cost||0).toLocaleString('vi-VN')}₫</small><small class="booking-amenities">Tiện ích: ${bookingAmenitySummary(b)||'Không chọn'}</small></div><span>${b.status}</span>${b.status==='CONFIRMED'?`<button class="qr-open" onclick='showQR(${JSON.stringify(b).replaceAll("'","&#39;")})'>Xem QR</button><button class="cancel" onclick="cancelBooking('${b.id}')">Hủy</button>`:''}</div>`).join(''):'<p class="empty">Chưa có booking.</p>'}
+async function loadBookings(){const request=++bookingRequest;const session=token;const a=await req('/bookings');if(token!==session||request!==bookingRequest)return;$('#booking-list').innerHTML=a.length?a.slice(0,4).map(b=>`<div class="booking"><div><b>Phòng #${b.room_id}</b><small>${new Date(b.start).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',day:'2-digit',month:'short'})} · tổng ${Number(b.cost).toLocaleString('vi-VN')}₫</small><small>Phòng ${Number(b.room_cost||b.cost).toLocaleString('vi-VN')}₫ + tiện ích ${Number(b.amenity_cost||0).toLocaleString('vi-VN')}₫</small><small class="booking-amenities">Tiện ích: ${bookingAmenitySummary(b)||'Không chọn'}</small></div><span>${b.status}</span>${b.status==='CONFIRMED'?`<button class="qr-open" onclick='showQR(${JSON.stringify(b).replaceAll("'","&#39;")})'>Xem QR</button><button class="cancel" onclick="cancelBooking('${b.id}')">Hủy</button>`:''}</div>`).join(''):'<p class="empty">Chưa có booking.</p>'}
 async function cancelBooking(id){try{await req(`/bookings/${id}/cancel`,{method:'POST'});toast('Đã hủy booking');loadRooms()}catch(e){toast(e.message)}}
 function addMsg(text,who){const d=document.createElement('div');d.className='msg '+who;d.textContent=text;$('#messages').append(d);$('#messages').scrollTop=$('#messages').scrollHeight}
 function sendQuick(text){$('#chat-scenarios').hidden=true;$('#chat-input').value=text;sendChat()}
@@ -63,7 +63,7 @@ function renderAdminDurationOptions(){$('#policy-step').value=String(bookingPoli
 async function saveBookingPolicy(){const allowed_durations_minutes=[...$('#policy-duration-options').querySelectorAll('input:checked')].map(input=>Number(input.value));if(!allowed_durations_minutes.length){toast('Chọn ít nhất một thời lượng thuê.');return}try{bookingPolicy=await req('/admin/booking-policy',{method:'PATCH',body:JSON.stringify({allowed_durations_minutes,start_step_minutes:Number($('#policy-step').value)})});bookingPolicyDirty=false;renderAdminDurationOptions();renderDurationOptions();toast('Đã lưu các thời lượng thuê')}catch(e){toast(e.message)}}
 function fillRoomEditor(){const r=adminRooms.find(x=>String(x.id)===$('#edit-room').value);if(!r)return;editorDirty=false;$('#edit-name').value=r.name;$('#edit-capacity').value=r.capacity;$('#edit-rate').value=r.hourly_rate}
 async function saveRoom(){const id=$('#edit-room').value;try{await req(`/admin/rooms/${id}`,{method:'PATCH',body:JSON.stringify({name:$('#edit-name').value.trim(),capacity:Number($('#edit-capacity').value),hourly_rate:Number($('#edit-rate').value)})});editorDirty=false;toast('Đã cập nhật thông tin phòng');await loadAdmin()}catch(e){toast(e.message)}}
-restoreSession();
+
 
 async function toggleDeviceConfig(room,device,enabled){try{await req(`/admin/devices/${room}/${device}`,{method:'PATCH',body:JSON.stringify({enabled})});toast(enabled?'Đã mở thiết bị':'Đã khóa thiết bị');await loadAdmin()}catch(e){toast(e.message)}}
 
@@ -77,53 +77,67 @@ function renderAdminAmenities(){const root=$('#amenity-admin-list');root.innerHT
 async function saveAmenityRate(id){const input=$('#amenity-rate-'+CSS.escape(id)),hourly_rate=Number(input.value);if(!Number.isSafeInteger(hourly_rate)||hourly_rate<0){toast('Nhập giá nguyên không âm.');return}try{await req('/admin/amenities/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({hourly_rate})});toast('Đã lưu giá tiện ích');await loadAdmin()}catch(e){toast(e.message)}}
 async function toggleAmenity(id,enabled){try{await req('/admin/amenities/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({enabled})});toast(enabled?'Đã bật tiện ích':'Đã tắt tiện ích');await loadAdmin()}catch(e){toast(e.message)}}
 
-async function renderRemotes(bookings) {
-  const list = $('#remote-list');
-  const active = bookings.filter(b => b.status === 'CHECKED_IN' && new Date(b.end) > new Date());
-  list.replaceChildren();
-  if (!active.length) {
-    list.textContent = 'Check-in để điều khiển thiết bị đã đặt.';
-    return;
-  }
-  const labels = { lamp: 'LED (Đèn)', fan: 'Quạt', speaker: 'Relay (quyền Loa)' };
-  for (const booking of active) {
-    const panel = document.createElement('div');
-    list.append(panel);
-    const url = '/bookings/' + encodeURIComponent(booking.id) + '/remote';
-    async function refresh() {
-      const state = await req(url);
-      const heading = document.createElement('strong');
-      heading.textContent = state.room;
-      panel.replaceChildren(heading);
-      if (!Object.keys(state.devices).length) panel.append(' · Chưa đặt tiện ích.');
-      for (const [device, on] of Object.entries(state.devices)) {
-        const row = document.createElement('div');
-        row.className = 'remote-row';
-        const label = document.createElement('span');
-        label.textContent = labels[device] + (on ? ' · Đang bật' : ' · Đang tắt');
-        row.append(label);
-        for (const target of [true, false]) {
-          const button = document.createElement('button');
-          button.textContent = target ? 'Bật' : 'Tắt';
-          button.setAttribute('aria-label', button.textContent + ' ' + labels[device]);
-          button.onclick = async () => {
-            const buttons = row.querySelectorAll('button');
-            buttons.forEach(b => b.disabled = true);
-            try {
-              const result = await req(url, { method: 'POST', body: JSON.stringify({devices: {[device]: target}}) });
-              toast(result.published ? 'Đã gửi lệnh MQTT' : 'Đã cập nhật mô phỏng');
-              await refresh();
-            } catch (error) {
-              toast(error.message);
-            } finally {
-              buttons.forEach(b => b.disabled = false);
-            }
-          };
-          row.append(button);
+let bookingRequest = 0;
+let remoteRooms = [];
+const remotePicker = $('#remote-room');
+const remoteFeedback = $('#remote-feedback');
+const remoteDevices = $('#remote-devices');
+const remoteNames = {lamp: 'Đèn', fan: 'Quạt', speaker: 'Loa'};
+const pendingCommands = new Set();
+
+function setRemoteRooms(rooms) {
+  const selected = remotePicker.value;
+  remoteRooms = rooms;
+  remotePicker.replaceChildren(...rooms.map(room => new Option(room.name, room.id)));
+  if (rooms.some(room => String(room.id) === selected)) remotePicker.value = selected;
+  if (!rooms.length) remotePicker.add(new Option('Chưa có phòng', ''));
+  drawRemote();
+}
+
+function drawRemote() {
+  const room = remoteRooms.find(item => String(item.id) === remotePicker.value);
+  remoteFeedback.textContent = '';
+  remoteDevices.replaceChildren();
+  if (!room) return;
+  for (const [key, name] of Object.entries(remoteNames)) {
+    const button = document.createElement('button');
+    const commandKey = JSON.stringify([token, room.id, key]);
+    const on = !!room.devices[key];
+    button.type = 'button';
+    button.setAttribute('role', 'switch');
+    button.setAttribute('aria-checked', String(on));
+    button.setAttribute('aria-label', name + ' · ' + room.name);
+    button.innerHTML = '<span><b></b><small></small></span><i aria-hidden="true"></i>';
+    button.querySelector('b').textContent = name;
+    button.disabled = pendingCommands.has(commandKey);
+    button.querySelector('small').textContent = button.disabled ? 'Đang gửi…' : on ? 'Đang bật' : 'Đang tắt';
+    button.onclick = async () => {
+      const session = token;
+      pendingCommands.add(commandKey);
+      button.disabled = true;
+      button.querySelector('small').textContent = 'Đang gửi…';
+      remoteFeedback.textContent = '';
+      let message;
+      try {
+        const result = await req('/rooms/' + encodeURIComponent(room.id) + '/remote', {
+          method:'POST', body:JSON.stringify({devices:{[key]:!on}})
+        });
+        const current = remoteRooms.find(item => item.id === room.id);
+        if (token === session && current) current.devices[key] = result.devices[key];
+        message = 'Bạn có quyền điều khiển. Đã gửi lệnh ' + (on ? 'tắt ' : 'bật ') + name.toLowerCase() + '.';
+      } catch (error) {
+        message = error.message;
+      } finally {
+        pendingCommands.delete(commandKey);
+        if (session === token && remotePicker.value === String(room.id)) {
+          drawRemote();
+          remoteFeedback.textContent = message;
+          toast(message);
         }
-        panel.append(row);
       }
-    }
-    try { await refresh(); } catch (error) { panel.textContent = error.message; }
+    };
+    remoteDevices.append(button);
   }
 }
+remotePicker.addEventListener('change', drawRemote);
+restoreSession();

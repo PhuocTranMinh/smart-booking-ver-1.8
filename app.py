@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -1240,6 +1240,7 @@ class QRIn(BaseModel):
 
 class IoTQRIn(BaseModel):
     token: str = Field(min_length=1, max_length=2048)
+    selected_room_id: Optional[int] = None
 
 
 class IoTStateIn(BaseModel):
@@ -1997,6 +1998,8 @@ def validate_qr_from_device(
         if not booking_row:
             raise HTTPException(404, "Không tìm thấy booking phù hợp")
         room_id = int(booking_row["room_id"])
+    if data.selected_room_id is not None and data.selected_room_id != room_id:
+        raise HTTPException(403, "QR này không thuộc phòng đang chọn trên ESP32")
     # Reuse the transactional check-in path as web validation, but return only
     # the booked control permissions; the ESP32 switches its local outputs.
     result = _validate_qr(
@@ -2005,6 +2008,22 @@ def validate_qr_from_device(
         activate_devices=False,
     )
     return {**result, "room_id": room_id}
+
+
+@app.get("/api/iot/rooms")
+def iot_rooms(x_device_key: Optional[str] = Header(default=None)):
+    """List selectable rooms for the hardware's single room-selection button."""
+    expected_key = os.getenv("IOT_DEVICE_KEY", "").strip()
+    if not expected_key:
+        raise HTTPException(503, "Backend chưa cấu hình IOT_DEVICE_KEY")
+    if not x_device_key or not hmac.compare_digest(x_device_key, expected_key):
+        raise HTTPException(401, "Thiết bị chưa được xác thực")
+    rooms = fs_rooms() if FIRESTORE is not None else sqlite_rooms_snapshot()
+    rows = []
+    for room in sorted(rooms, key=lambda item: int(item.get("id", 0))):
+        name = str(room.get("name", "Phòng")).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+        rows.append(f"{int(room['id'])}\t{name}")
+    return PlainTextResponse("\n".join(rows), media_type="text/plain; charset=utf-8")
 
 
 @app.post("/api/iot/room-state")
@@ -2130,8 +2149,8 @@ def remote_booking(booking_id: str, identity: dict[str, str]):
     booking = get_booking(booking_id, identity)
     if booking["user_id"] != identity["user_id"]:
         raise HTTPException(403, "Remote chỉ dành cho người đặt phòng")
-    if booking["status"] != "CHECKED_IN" or now() >= parse_dt(booking["end"]):
-        raise HTTPException(409, "Remote chỉ hoạt động sau check-in và trước khi hết giờ")
+    if booking["status"] != "CHECKED_IN" or not (parse_dt(booking["start"]) <= now() < parse_dt(booking["end"])):
+        raise HTTPException(409, "Remote chỉ hoạt động sau check-in và trong giờ thuê")
     mask = booking_control_mask(booking)
     permitted = [key for bit, key in enumerate(("lamp", "fan", "speaker")) if mask & (1 << bit)]
     return booking["room_id"], permitted
@@ -2156,6 +2175,28 @@ def remote_command(booking_id: str, data: DeviceCommandIn, identity: dict[str, s
     if set(data.devices) - set(permitted):
         raise HTTPException(403, "Tiện ích này chưa được đặt")
     return send_device_command(room_id, data, identity["user_id"], "BOOKING_REMOTE")
+
+
+@app.post("/api/rooms/{room_id}/remote")
+def room_remote_command(room_id: int, data: DeviceCommandIn, identity: dict[str, str] = Depends(current_user)):
+    user_id = identity["user_id"]
+    if FIRESTORE is not None:
+        bookings = fs_bookings(room_id=room_id, user_id=user_id, statuses=("CHECKED_IN", "CONFIRMED"))
+    else:
+        with db() as c:
+            bookings = c.execute(
+                "SELECT id, start, end, status FROM bookings WHERE room_id=? AND user_id=? "
+                "AND status IN ('CHECKED_IN','CONFIRMED')", (room_id, user_id)
+            ).fetchall()
+    current = now()
+    for booking in bookings:
+        if booking["status"] == "CHECKED_IN" and parse_dt(booking["start"]) <= current < parse_dt(booking["end"]):
+            return remote_command(booking["id"], data, identity)
+    if any(parse_dt(b["start"]) <= current < parse_dt(b["end"]) for b in bookings):
+        raise HTTPException(403, "Bạn cần check-in phòng này trước khi điều khiển thiết bị.")
+    if any(current < parse_dt(b["start"]) for b in bookings):
+        raise HTTPException(403, "Chưa đến giờ thuê phòng này.")
+    raise HTTPException(403, "Bạn không có lượt thuê phòng này trong khung giờ hiện tại.")
 
 
 def send_device_command(room_id: int, data: DeviceCommandIn, actor: str, event_type: str):

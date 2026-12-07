@@ -546,7 +546,8 @@ void setup() {
 
 void loop() {
   // Chỗ cho FSM phòng (IDLE/RESERVED/OCCUPIED/ENDING), MQTT, PIR, relay...
-  vTaskDelay(pdMS_TO_TICKS(1000));
+  pollQrRoomSelector();
+  vTaskDelay(pdMS_TO_TICKS(10));
 }
 
 

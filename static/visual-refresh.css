@@ -260,9 +260,23 @@ td button { margin: 3px 0; }
   .chat-scenarios button { padding: 5px; }
 }
 
-.remote-panel { padding-top: 16px; border-top: 2px dashed var(--ink); }
-.remote-panel h3 { margin-bottom: 8px; }
-.remote-panel > button { margin-top: 12px; }
-.remote-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-.remote-row span { flex: 1 1 90px; }
-.remote-row button { padding-inline: 10px; }
+.remote-panel[hidden] { display: none !important; }
+.remote-panel { margin-block: 1.5rem; }
+#remote-list { display: grid; gap: 1rem; }
+.room-remote { padding: clamp(16px,3vw,28px); border-radius: 22px; background: #28263d; color: #fff; }
+.room-remote header { position: static; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; background: transparent; color: inherit; padding: 0; border: 0; box-shadow: none; }
+.room-remote header small { color: #d5cef9; font-weight: 600; }
+.room-remote h3 { margin: .25rem 0; color: #fff; font-size: 1.4rem; }
+.remote-time { font-variant-numeric: tabular-nums; border: 1px solid #77728c; border-radius: 2rem; padding: .4rem .8rem; }
+.remote-devices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,170px),1fr)); gap: .65rem; margin-top: 1rem; }
+.remote-devices button { display: flex; align-items: center; justify-content: space-between; text-align: left; min-height: 68px; padding: .85rem 1rem; background: #39374e; color: white; border: 1px solid #726d88; border-radius: 14px; box-shadow: none; }
+.remote-devices button small { display: block; margin-top: .2rem; color: inherit; }
+.remote-devices i { display: flex; align-items: center; width: 42px; height: 24px; padding: 3px; box-sizing: border-box; border-radius: 20px; background: #716d81; }
+.remote-devices i::before { content: ''; width: 18px; height: 18px; border-radius: 50%; background: white; }
+.remote-devices [aria-checked=true] { background: #dfd9ff; color: #26213f; }
+.remote-devices [aria-checked=true] i { justify-content: flex-end; background: #524080; }
+.remote-devices button:focus-visible { outline: 3px solid #ffcf57; outline-offset: 2px; }
+.room-remote p { color: #eeeafa; margin: .8rem 0 0; }
+.room-remote p:empty { display: none; }.remote-picker { display: grid; gap: .25rem; color: #e2ddff; font-weight: 600; max-width: 100%; }
+.remote-picker select { width: 100%; min-height: 44px; padding: .5rem .8rem; background: #fff; color: #28263d; border: 1px solid #ccc4ec; border-radius: .7rem; }
+@media (max-width: 540px) { .remote-picker { width: 100%; } }

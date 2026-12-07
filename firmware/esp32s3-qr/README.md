@@ -2,6 +2,10 @@
 
 Sketch hiện tại đã giải mã QR trong `onQrDecoded()`. Header `qr_backend.h` thêm một queue riêng để gửi token sau khi quét, nhờ vậy tác vụ camera không phải chờ HTTP.
 
+## Nút chọn phòng
+
+Nút chọn phòng mặc định nối giữa **GPIO 40** và **GND**. Board dùng `INPUT_PULLUP`, nên không cần điện trở ngoài. Sau khi kết nối Wi‑Fi, ESP32 lấy danh sách phòng từ backend, chọn phòng đầu tiên và in tên lên Serial Monitor ở **115200 baud**. Mỗi lần nhấn nút, board chuyển sang phòng kế tiếp và in tên mới. Có thể đổi chân bằng `QR_ROOM_SELECT_BUTTON_PIN` ở đầu `qr_backend.h`. QR chỉ được chấp nhận nếu booking thuộc phòng đang chọn.
+
 ## Hai LED báo kết quả
 
 Mặc định GPIO 1 điều khiển LED xanh (QR hợp lệ), GPIO 2 điều khiển LED đỏ (QR bị từ chối hoặc backend không kết nối được). Mỗi LED cần điện trở nối tiếp khoảng 220–330 Ω: GPIO → điện trở → chân dài LED; chân ngắn LED nối GND. Có thể đổi `QR_LED_OK_PIN` và `QR_LED_FAIL_PIN` ở đầu `qr_backend.h` nếu board đang dùng hai chân đó cho phần khác. LED sẽ tắt lúc khởi động, đỏ trong lúc chờ backend, xanh khi nhận HTTP 200.
