@@ -421,6 +421,8 @@ def seed_firestore_rooms() -> None:
                 item.pop("id", None)
                 if collection_name == "bookings":
                     item.pop("idempotency_key", None)
+                    if item.get("created"):
+                        item["created_vn"] = parse_dt(str(item["created"])).astimezone(VN_TZ).isoformat(timespec="microseconds")
                 migration_batch.set(ref, item)
                 writes += 1
             if writes:
@@ -957,7 +959,7 @@ def fs_bookings(*, user_id: Optional[str] = None, statuses: Optional[tuple[str, 
         else:
             query = query.where("status", "in", list(statuses))
     if limit is not None:
-        query = query.order_by("created", direction=firestore.Query.DESCENDING).limit(limit)
+        query = query.order_by("created_vn", direction=firestore.Query.DESCENDING).limit(limit)
     for doc in query.stream():
         item = doc.to_dict()
         item.setdefault("id", doc.id)
@@ -1745,7 +1747,7 @@ def list_bookings(identity: dict[str, str] = Depends(current_user)):
                 print("Firestore booking list throttled: quota exceeded", flush=True)
                 raise HTTPException(503, "Firestore đang giới hạn lượt đọc. Thử tải lại sau ít phút.") from exc
             raise
-        items.sort(key=lambda item: (parse_dt(item["created"]), item["id"]), reverse=True)
+        items.sort(key=lambda item: (item.get("created_vn", item.get("created", "")), item["id"]), reverse=True)
         return [booking_view(item) for item in items[:50]]
     with db() as c:
         rows = c.execute(
@@ -2046,9 +2048,12 @@ def iot_rooms(x_device_key: Optional[str] = Header(default=None)):
         raise HTTPException(401, "Thiết bị chưa được xác thực")
     rooms = fs_rooms() if FIRESTORE is not None else sqlite_rooms_snapshot()
     rows = []
+    import unicodedata
     for room in sorted(rooms, key=lambda item: int(item.get("id", 0))):
         name = str(room.get("name", "Phòng")).replace("\t", " ").replace("\r", " ").replace("\n", " ")
-        rows.append(f"{int(room['id'])}\t{name}")
+        ascii_name = name.replace("đ", "d").replace("Đ", "D")
+        ascii_name = unicodedata.normalize("NFKD", ascii_name).encode("ascii", "ignore").decode("ascii")
+        rows.append(f"{int(room['id'])}\t{name}\t{ascii_name}")
     return PlainTextResponse("\n".join(rows), media_type="text/plain; charset=utf-8")
 
 
@@ -2689,7 +2694,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     if re.search(r"(trạng thái|tình trạng).*(booking|đặt phòng)|booking.*(của tôi|nào|trạng thái)|đặt phòng của tôi", normalized):
         state.pop("pending_confirm", None)
         items = fs_bookings(user_id=identity["user_id"]) if FIRESTORE is not None else list_bookings(identity)
-        items = sorted(items, key=lambda booking: booking.get("created", ""), reverse=True)[:5]
+        items = sorted(items, key=lambda booking: booking.get("created_vn", booking.get("created", "")), reverse=True)[:5]
         if not items:
             return _logged_chat_reply({"reply": "Bạn chưa có booking nào."})
         lines = ["• #%s · phòng %s · %s · %s" % (b["id"][:8], b["room_id"], b["status"], parse_dt(b["start"]).astimezone(VN_TZ).strftime("%d/%m %H:%M")) for b in items]

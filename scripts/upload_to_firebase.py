@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,19 @@ AMENITIES = {
     "speaker": ("Loa", "Phát âm thanh trong phòng."),
 }
 DEFAULT_AMENITY_RATES = {"lamp": 2000, "fan": 3000, "speaker": 5000}
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def vietnam_creation_time(value: Any) -> str | None:
+    if not value:
+        return None
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(VN_TZ).isoformat(timespec="microseconds")
 DEMO_USERS = {
     "demo-user": {"user_id": "demo-user", "username": "user", "role": "user", "name": "Người dùng demo", "demo": True},
     "demo-admin": {"user_id": "demo-admin", "username": "admin", "role": "admin", "name": "Quản trị viên", "demo": True},
@@ -168,6 +182,9 @@ def read_local_data(path: Path) -> dict[str, list[tuple[str, dict[str, Any]]]]:
         booking_id = str(booking["id"])
         payload = dict(booking)
         payload.pop("id", None)
+        created_vn = vietnam_creation_time(payload.get("created"))
+        if created_vn:
+            payload["created_vn"] = created_vn
         idempotency_key = str(payload.pop("idempotency_key", "") or "")
         if idempotency_key:
             key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()

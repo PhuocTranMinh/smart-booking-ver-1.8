@@ -26,7 +26,7 @@ def main():
             if created.tzinfo is None:
                 created = created.replace(tzinfo=timezone.utc)
             local = created.astimezone(zone).isoformat(timespec="microseconds")
-        except ValueError:
+        except (TypeError, ValueError, OverflowError):
             skipped += 1
             continue
         if local != data.get("created_vn"):

@@ -24,9 +24,14 @@
 static constexpr uint8_t QR_LCD_RS = 0x01;
 static constexpr uint8_t QR_LCD_EN = 0x04;
 static constexpr uint8_t QR_LCD_BACKLIGHT = 0x08;
+static uint8_t qrLcdAddress = QR_LCD_I2C_ADDR;
 static SemaphoreHandle_t qrLcdMutex = nullptr;
 static char qrLcdCachedLines[2][17] = {{0}, {0}};
+static char qrLcdRoomName[65] = "SMART ROOM";
+static size_t qrLcdRoomOffset = 0;
+static uint32_t qrLcdRoomScrollAt = 0;
 static uint32_t qrLcdStatusUntil = 0;
+static bool qrLcdStatusSticky = false;
 
 static portMUX_TYPE qrEndTimerMux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t qrEndDeadlineMs = 0;
@@ -36,7 +41,7 @@ static bool qrEndAlarmRunning = false;
 static bool qrEndAlarmDone = false;
 
 static void qrLcdExpanderWrite(uint8_t value) {
-  Wire.beginTransmission(QR_LCD_I2C_ADDR);
+  Wire.beginTransmission(qrLcdAddress);
   Wire.write(value | QR_LCD_BACKLIGHT);
   Wire.endTransmission();
 }
@@ -83,6 +88,20 @@ static void beginQrDisplay() {
   Wire.begin(QR_LCD_SDA_PIN, QR_LCD_SCL_PIN);
   Wire.setClock(100000);
   delay(50);
+  bool backpackFound = false;
+  for (uint8_t address = 0x20; address <= 0x27; address++) {
+    Wire.beginTransmission(address);
+    if (Wire.endTransmission() == 0) { qrLcdAddress = address; backpackFound = true; break; }
+  }
+  if (!backpackFound) {
+    for (uint8_t address = 0x38; address <= 0x3F; address++) {
+      Wire.beginTransmission(address);
+      if (Wire.endTransmission() == 0) { qrLcdAddress = address; backpackFound = true; break; }
+    }
+  }
+  Serial.printf("[LCD] I2C %s, dia chi=0x%02X (SDA=%d, SCL=%d)\n",
+                backpackFound ? "tim thay backpack" : "khong tim thay backpack",
+                qrLcdAddress, QR_LCD_SDA_PIN, QR_LCD_SCL_PIN);
   qrLcdWriteNibble(0x30, false); delay(5);
   qrLcdWriteNibble(0x30, false); delayMicroseconds(150);
   qrLcdWriteNibble(0x30, false); delayMicroseconds(150);
@@ -102,7 +121,39 @@ static void beginQrDisplay() {
 static void setQrLcdRoom(const char *asciiName) {
   if (!qrLcdMutex) return;
   xSemaphoreTake(qrLcdMutex, portMAX_DELAY);
-  qrLcdWriteLineLocked(0, asciiName);
+  size_t out = 0;
+  if (asciiName) {
+    for (size_t i = 0; asciiName[i] && out < sizeof(qrLcdRoomName) - 1; i++) {
+      const unsigned char ch = (unsigned char)asciiName[i];
+      if (ch >= 32 && ch <= 126) qrLcdRoomName[out++] = (char)ch;
+      else if ((ch & 0xC0) != 0x80) qrLcdRoomName[out++] = ' ';
+    }
+  }
+  qrLcdRoomName[out] = '\0';
+  if (out == 0) strcpy(qrLcdRoomName, "PHONG");
+  qrLcdRoomOffset = 0;
+  qrLcdRoomScrollAt = millis();
+  char line[17] = {0};
+  strncpy(line, qrLcdRoomName, 16);
+  qrLcdWriteLineLocked(0, line);
+  xSemaphoreGive(qrLcdMutex);
+}
+
+static void pollQrLcdRoomScroll() {
+  if (!qrLcdMutex) return;
+  xSemaphoreTake(qrLcdMutex, portMAX_DELAY);
+  const size_t length = strlen(qrLcdRoomName);
+  if (length > 16 && millis() - qrLcdRoomScrollAt >= 550) {
+    qrLcdRoomScrollAt = millis();
+    qrLcdRoomOffset = (qrLcdRoomOffset + 1) % (length + 3);
+    char line[17];
+    for (size_t i = 0; i < 16; i++) {
+      const size_t pos = qrLcdRoomOffset + i;
+      line[i] = pos < length ? qrLcdRoomName[pos] : ' ';
+    }
+    line[16] = '\0';
+    qrLcdWriteLineLocked(0, line);
+  }
   xSemaphoreGive(qrLcdMutex);
 }
 
@@ -110,15 +161,17 @@ static void setQrLcdStatus(const char *status, uint32_t holdMs = 6000) {
   if (!qrLcdMutex) return;
   xSemaphoreTake(qrLcdMutex, portMAX_DELAY);
   qrLcdWriteLineLocked(1, status);
+  qrLcdStatusSticky = holdMs == 0;
   qrLcdStatusUntil = millis() + holdMs;
   xSemaphoreGive(qrLcdMutex);
 }
 
-static void updateQrLcdPresence(bool present, bool bookingActive) {
+static void pollQrLcdStatus() {
   if (!qrLcdMutex) return;
   xSemaphoreTake(qrLcdMutex, portMAX_DELAY);
-  if ((int32_t)(millis() - qrLcdStatusUntil) >= 0) {
-    qrLcdWriteLineLocked(1, present ? "CO CHUYEN DONG" : (bookingActive ? "KHONG THAY NGUOI" : "CHO QUET QR"));
+  if (!qrLcdStatusSticky && (int32_t)(millis() - qrLcdStatusUntil) >= 0) {
+    qrLcdWriteLineLocked(1, "CHO QUET QR");
+    qrLcdStatusSticky = true;
   }
   xSemaphoreGive(qrLcdMutex);
 }
@@ -161,5 +214,5 @@ static void pollQrEndBuzzer() {
   portEXIT_CRITICAL(&qrEndTimerMux);
 
   digitalWrite(QR_BUZZER_PIN, shouldBuzz ? QR_BUZZER_ON_LEVEL : (QR_BUZZER_ON_LEVEL == HIGH ? LOW : HIGH));
-  if (alarmStartedNow) setQrLcdStatus("HET GIO BOOKING", 10000);
+  (void)alarmStartedNow; // The buzzer signals the end time; LCD remains focused on room/QR status.
 }

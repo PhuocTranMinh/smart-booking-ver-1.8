@@ -15,13 +15,14 @@
 #include "esp_http_server.h"
 #include "img_converters.h"
 #include "qr_backend.h"
+#include "qr_presence.h"
 extern "C" {
 #include "quirc.h"
 }
 
 // ======================= WIFI =======================
-#define WIFI_SSID   "Wi-MESH - HCMUTE"      // <-- sửa
-#define WIFI_PASS   "hcmute@2024"      // <-- sửa
+#define WIFI_SSID   "Test"      // <-- sửa
+#define WIFI_PASS   "soixyz1123"      // <-- sửa
 #define AP_SSID     "QR-CAM-S3"
 #define AP_PASS     "12345678"
 
@@ -531,6 +532,8 @@ void setup() {
   gStMutex  = xSemaphoreCreateMutex();
   gJpgMutex = xSemaphoreCreateMutex();
 
+  beginQrDisplay();
+  beginQrPresenceSensor();
   beginQrOutputs();
 
   if (!initCamera()) { delay(2000); ESP.restart(); }
@@ -545,8 +548,11 @@ void setup() {
 }
 
 void loop() {
-  // Chỗ cho FSM phòng (IDLE/RESERVED/OCCUPIED/ENDING), MQTT, PIR, relay...
   pollQrRoomSelector();
+  pollQrPresenceSensor();
+  pollQrLcdRoomScroll();
+  pollQrLcdStatus();
+  pollQrEndBuzzer();
   vTaskDelay(pdMS_TO_TICKS(10));
 }
 

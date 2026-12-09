@@ -27,7 +27,9 @@ static void beginQrPresenceSensor() {
 // Returns true only when the held presence estimate changes.
 static bool pollQrPresenceSensor() {
   const uint32_t nowMs = millis();
-  if (digitalRead(QR_PIR_PIN) == QR_PIR_ACTIVE_LEVEL) {
+  const int raw = digitalRead(QR_PIR_PIN);
+  const bool motion = raw == QR_PIR_ACTIVE_LEVEL;
+  if (motion) {
     portENTER_CRITICAL(&qrPirMux);
     qrPirLastMotionAt = nowMs;
     qrPirHasSeenMotion = true;
@@ -39,6 +41,17 @@ static bool pollQrPresenceSensor() {
   const bool changed = nextPresent != qrPirPresent;
   qrPirPresent = nextPresent;
   portEXIT_CRITICAL(&qrPirMux);
+
+  static int previousRaw = -1;
+  static unsigned long triggers = 0;
+  static uint32_t lastLogAt = 0;
+  if (previousRaw >= 0 && raw != previousRaw && motion) ++triggers;
+  if (raw != previousRaw || changed || nowMs - lastLogAt >= 5000) {
+    Serial.printf("[PIR] GPIO=%d raw=%d motion=%d triggers=%lu presence=%d\n",
+                  QR_PIR_PIN, raw, (int)motion, triggers, (int)nextPresent);
+    lastLogAt = nowMs;
+  }
+  previousRaw = raw;
   return changed;
 }
 

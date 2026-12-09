@@ -7,6 +7,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include "qr_outputs.h"
+#include "qr_lcd.h"
 
 #ifndef QR_BACKEND_URL
 #define QR_BACKEND_URL "https://smart-booking-ver-1-8.onrender.com/api/iot/qr/validate"
@@ -30,7 +31,7 @@ static constexpr size_t QR_BACKEND_TOKEN_MAX = 512;
 static char activeQrToken[QR_BACKEND_TOKEN_MAX] = {0};
 static int activeQrRoomId = 0;
 static constexpr uint8_t QR_MAX_ROOMS = 16;
-struct QrRoomOption { int id; char name[64]; };
+struct QrRoomOption { int id; char name[64]; char lcdName[64]; };
 static QrRoomOption qrRoomOptions[QR_MAX_ROOMS];
 static uint8_t qrRoomCount = 0;
 static uint8_t qrSelectedRoomIndex = 0;
@@ -84,6 +85,28 @@ static void setSelectedQrRoomId(int roomId) {
   portEXIT_CRITICAL(&qrRoomSelectionMux);
 }
 
+// Convert before copying into the fixed LCD buffer: one UTF-8 letter may use three bytes.
+static void foldQrRoomName(String &name) {
+  static const char *const groups[] = {
+    "àáảãạăằắẳẵặâầấẩẫậ", "èéẻẽẹêềếểễệ", "ìíỉĩị",
+    "òóỏõọôồốổỗộơờớởỡợ", "ùúủũụưừứửữự", "ỳýỷỹỵ", "đ",
+    "ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬ", "ÈÉẺẼẸÊỀẾỂỄỆ", "ÌÍỈĨỊ",
+    "ÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢ", "ÙÚỦŨỤƯỪỨỬỮỰ", "ỲÝỶỸỴ", "Đ",
+    "\u0300\u0301\u0303\u0309\u0323\u0302\u0306\u031b"
+  };
+  const char bases[] = "aeiouydAEIOUYD";
+  for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); ++i) {
+    char replacement[] = {bases[i], 0}; // Last group contains combining marks.
+    for (const char *p = groups[i]; *p;) {
+      const size_t bytes = (uint8_t)*p < 0xE0 ? 2 : 3;
+      char letter[4] = {};
+      memcpy(letter, p, bytes);
+      name.replace(letter, replacement);
+      p += bytes;
+    }
+  }
+}
+
 static bool loadQrRooms() {
   const String roomsUrl = qrApiUrl("/api/iot/rooms");
   if (roomsUrl.length() == 0 || WiFi.status() != WL_CONNECTED) return false;
@@ -111,11 +134,16 @@ static bool loadQrRooms() {
     const int separator = line.indexOf('\t');
     if (separator > 0 && separator < (int)line.length() - 1) {
       const int roomId = line.substring(0, separator).toInt();
-      String roomName = line.substring(separator + 1);
+      const int asciiSeparator = line.indexOf('\t', separator + 1);
+      String roomName = line.substring(separator + 1, asciiSeparator < 0 ? line.length() : asciiSeparator);
+      String lcdName = asciiSeparator < 0 ? roomName : line.substring(asciiSeparator + 1);
       roomName.trim();
+      lcdName.trim();
+      foldQrRoomName(lcdName);
       if (roomId > 0 && roomName.length() > 0) {
         qrRoomOptions[qrRoomCount].id = roomId;
         roomName.toCharArray(qrRoomOptions[qrRoomCount].name, sizeof(qrRoomOptions[qrRoomCount].name));
+        lcdName.toCharArray(qrRoomOptions[qrRoomCount].lcdName, sizeof(qrRoomOptions[qrRoomCount].lcdName));
         qrRoomCount++;
       }
     }
@@ -125,6 +153,8 @@ static bool loadQrRooms() {
   qrSelectedRoomIndex = 0;
   setSelectedQrRoomId(qrRoomOptions[0].id);
   Serial.printf("[ROOM] Đang chọn phòng #%d: %s\n", qrSelectedRoomId, qrRoomOptions[0].name);
+  setQrLcdRoom(qrRoomOptions[0].lcdName);
+  setQrLcdStatus("CHO QUET QR", 0);
   return true;
 }
 
@@ -152,6 +182,8 @@ static void pollQrRoomSelector() {
   setSelectedQrRoomId(room.id);
   clearQrAuthorization();
   setQrResultLeds(false);
+  setQrLcdRoom(room.lcdName);
+  setQrLcdStatus("CHO QUET QR", 0);
   Serial.printf("[ROOM] Đã chọn phòng #%d: %s\n", room.id, room.name);
 }
 
@@ -227,8 +259,10 @@ static void qrBackendTask(void *) {
     if (isActiveQr(job.token, job.selectedRoomId)) continue;
     clearQrAuthorization();
     setQrResultLeds(false); // Red until the backend confirms this QR.
+    setQrLcdStatus("DANG XAC THUC", 0);
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("[BACKEND] WiFi chưa kết nối; bỏ lượt QR này");
+      setQrLcdStatus("LOI WIFI", 6000);
       continue;
     }
 
@@ -241,6 +275,7 @@ static void qrBackendTask(void *) {
     http.setTimeout(8000);
     if (!http.begin(tls, QR_BACKEND_URL)) {
       Serial.println("[BACKEND] Không mở được kết nối HTTPS");
+      setQrLcdStatus("LOI HTTPS", 6000);
       continue;
     }
     http.addHeader("Content-Type", "application/json");
@@ -258,9 +293,11 @@ static void qrBackendTask(void *) {
         continue;
       }
       setQrResultLeds(true);
+      setQrLcdStatus("QR HOP LE", 6000);
       Serial.printf("[CHECK-IN] QR hợp lệ; web được điều khiển mask=%u\n", permissions);
       if (!permissions) Serial.println("[CHECK-IN] Booking không có tiện ích điều khiển");
     } else {
+      setQrLcdStatus(code == 401 || code == 403 ? "LOI DEVICE KEY" : "QR KHONG HOP LE", 6000);
       if (code > 0) Serial.println("[CHECK-IN] QR bị từ chối hoặc yêu cầu thất bại");
       else Serial.printf("[BACKEND] Lỗi kết nối: %s\n", HTTPClient::errorToString(code).c_str());
     }
@@ -323,6 +360,7 @@ static bool beginQrBackend() {
   pinMode(QR_LED_FAIL_PIN, OUTPUT);
   digitalWrite(QR_LED_OK_PIN, LOW);
   digitalWrite(QR_LED_FAIL_PIN, LOW);
+  setQrLcdStatus("CHO QUET QR", 0);
   beginQrRoomSelector();
   qrBackendQueue = xQueueCreate(3, sizeof(QrBackendJob));
   if (!qrBackendQueue) return false;
