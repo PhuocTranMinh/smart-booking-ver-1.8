@@ -75,6 +75,8 @@ BOOKING_POLICY_CACHE_AT = 0.0
 BOOKING_POLICY_CACHE_LOCK = threading.RLock()
 LIFECYCLE_STOP = threading.Event()
 LIFECYCLE_THREAD = None
+IOT_HEARTBEAT_LOCK = threading.Lock()
+IOT_HEARTBEAT_AT: dict[int, float] = {}
 app = FastAPI(title="Smart Study Room API", version="0.2.0")
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
@@ -95,6 +97,16 @@ def stamp(dt: datetime) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).isoformat(timespec="minutes")
+
+
+def iot_heartbeat_due(room_id: int, interval_seconds: int = 30) -> bool:
+    current = time.monotonic()
+    with IOT_HEARTBEAT_LOCK:
+        previous = IOT_HEARTBEAT_AT.get(room_id, 0.0)
+        if current - previous < interval_seconds:
+            return False
+        IOT_HEARTBEAT_AT[room_id] = current
+        return True
 
 
 @contextmanager
@@ -856,8 +868,10 @@ def process_booking_lifecycle() -> None:
         for booking in bookings:
             status = booking.get("status")
             try:
-                if status == "CONFIRMED" and current > parse_dt(booking["end"]) + timedelta(minutes=15):
-                    transition_firestore_booking(booking["id"], "CONFIRMED", "NO_SHOW")
+                if status == "CONFIRMED" and current > parse_dt(booking["start"]) + timedelta(minutes=15):
+                    room = fs_room(int(booking["room_id"]))
+                    if not room or not room.get("occupied", False):
+                        transition_firestore_booking(booking["id"], "CONFIRMED", "NO_SHOW")
                 elif status == "CHECKED_IN" and current >= parse_dt(booking["end"]):
                     if transition_firestore_booking(booking["id"], "CHECKED_IN", "COMPLETED"):
                         transport = publish_room_command(booking["room_id"], {"lamp": False, "fan": False, "speaker": False})
@@ -881,7 +895,10 @@ def process_booking_lifecycle() -> None:
         no_show = c.execute("SELECT * FROM bookings WHERE status='CONFIRMED'").fetchall()
         checked_in = c.execute("SELECT * FROM bookings WHERE status='CHECKED_IN'").fetchall()
         for row in no_show:
-            if current > parse_dt(row["end"]) + timedelta(minutes=15):
+            if current > parse_dt(row["start"]) + timedelta(minutes=15):
+                room_presence = c.execute("SELECT occupied FROM rooms WHERE id=?", (row["room_id"],)).fetchone()
+                if room_presence and bool(room_presence["occupied"]):
+                    continue
                 changed = c.execute("UPDATE bookings SET status='NO_SHOW' WHERE id=? AND status='CONFIRMED'", (row["id"],)).rowcount
                 if changed:
                     c.execute("INSERT INTO events(booking_id,event,at,detail) VALUES(?,?,?,?)", (row["id"], "NO_SHOW", stamp(current), "Booking quá hạn nhưng chưa check-in"))
@@ -1245,6 +1262,7 @@ class IoTQRIn(BaseModel):
 
 class IoTStateIn(BaseModel):
     token: str = Field(min_length=1, max_length=2048)
+    occupied: Optional[bool] = None
 
 
 class TelemetryIn(BaseModel):
@@ -1855,6 +1873,11 @@ def booking_control_mask(booking: dict[str, Any]) -> int:
     return mask
 
 
+def seconds_until_booking_end(booking: dict[str, Any]) -> int:
+    seconds = (parse_dt(str(booking["end"])) - now()).total_seconds()
+    return max(0, int(seconds + 0.999))
+
+
 def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
     payload = decode_token(data.token)
     if now() > parse_dt(payload.get("exp", "")):
@@ -1921,7 +1944,8 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
             transport = publish_room_command(data.room_id, devices)
             if transport["transport"] != "mqtt" or not transport["published"]:
                 fs_update_room(data.room_id, {"light_on": True, "fan_on": True, "speaker_on": True})
-        return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask, "devices": devices, **transport}
+        return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask,
+                "seconds_until_end": seconds_until_booking_end(row), "devices": devices, **transport}
     with db() as c:
         row = c.execute("SELECT * FROM bookings WHERE id=?", (payload.get("booking_id"),)).fetchone()
         if not row or row["room_id"] != data.room_id:
@@ -1938,6 +1962,7 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
         if reauthorize_active_booking:
             control_mask = booking_control_mask(dict(row))
             return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask,
+                    "seconds_until_end": seconds_until_booking_end(dict(row)),
                     "devices": {}, "transport": "esp32-local-outputs", "published": False}
         c.execute("BEGIN IMMEDIATE")
         c.execute("UPDATE bookings SET status='CHECKED_IN' WHERE id=? AND status='CONFIRMED'", (row["id"],))
@@ -1961,7 +1986,8 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
         if transport["transport"] != "mqtt" or not transport["published"]:
             with db() as c:
                 c.execute("UPDATE rooms SET light_on=1,fan_on=1,speaker_on=1 WHERE id=?", (data.room_id,))
-    return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask, "devices": devices, **transport}
+    return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask,
+            "seconds_until_end": seconds_until_booking_end(dict(row)), "devices": devices, **transport}
 
 
 @app.post("/api/iot/qr/validate")
