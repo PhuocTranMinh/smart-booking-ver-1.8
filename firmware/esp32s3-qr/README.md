@@ -1,18 +1,31 @@
 # Gửi QR từ ESP32-S3 lên backend
 
+## Ba nút khi mất kết nối
+
+Mỗi nút thường hở nối một đầu vào GND, đầu kia lần lượt vào GPIO 14 (đèn),
+GPIO 1 (quạt), GPIO 2 (loa/relay). Firmware dùng điện trở kéo lên bên trong.
+
+Sau khi check-in, nếu mất liên lạc backend quá 15 giây, lần kiểm tra lỗi kế
+tiếp tắt các tải một lần. Từ đó mỗi nút đảo trạng thái tải tương ứng nếu
+booking có quyền. ESP32 đồng bộ lại theo web khi nhận phản hồi hợp lệ.
+Đến hạn booking, ESP32 tắt tải, khóa nút và phát ba tiếng bíp trên GPIO 48.
+Sau mất nguồn, chọn đúng phòng rồi quét lại QR còn hiệu lực.
+
+ESP32 gửi PIR của phòng đang chọn đến `/api/iot/presence` khi trạng thái thay
+đổi và khoảng 30 giây một lần khi ổn định. PIR giữ hiện diện 10 phút kể từ
+lần cuối tín hiệu ở mức kích hoạt. Nạp firmware và triển khai backend cùng phiên bản.
+
 Sketch hiện tại đã giải mã QR trong `onQrDecoded()`. Header `qr_backend.h` thêm một queue riêng để gửi token sau khi quét, nhờ vậy tác vụ camera không phải chờ HTTP.
 
 ## Nút chọn phòng
 
 Nút chọn phòng mặc định nối giữa **GPIO 40** và **GND**. Board dùng `INPUT_PULLUP`, nên không cần điện trở ngoài. Sau khi kết nối Wi‑Fi, ESP32 lấy danh sách phòng từ backend, chọn phòng đầu tiên và in tên lên Serial Monitor ở **115200 baud**. Mỗi lần nhấn nút, board chuyển sang phòng kế tiếp và in tên mới. Có thể đổi chân bằng `QR_ROOM_SELECT_BUTTON_PIN` ở đầu `qr_backend.h`. QR chỉ được chấp nhận nếu booking thuộc phòng đang chọn.
 
-## Hai LED báo kết quả
-
-Mặc định GPIO 1 điều khiển LED xanh (QR hợp lệ), GPIO 2 điều khiển LED đỏ (QR bị từ chối hoặc backend không kết nối được). Mỗi LED cần điện trở nối tiếp khoảng 220–330 Ω: GPIO → điện trở → chân dài LED; chân ngắn LED nối GND. Có thể đổi `QR_LED_OK_PIN` và `QR_LED_FAIL_PIN` ở đầu `qr_backend.h` nếu board đang dùng hai chân đó cho phần khác. LED sẽ tắt lúc khởi động, đỏ trong lúc chờ backend, xanh khi nhận HTTP 200.
+Kết quả xác thực QR hiển thị trên LCD.
 
 ## Điều khiển từ website
 
-QR chỉ dùng để check-in và cấp quyền booking; nó không tự bật thiết bị. Sau check-in, người đặt mở mục **Remote thiết bị** trên website và bấm Bật/Tắt. ESP32 hỏi backend mỗi 5 giây để đồng bộ: **Đèn** điều khiển LED GPIO 41, **Quạt** điều khiển ngõ ra GPIO 42, **Loa** điều khiển relay GPIO 47. Booking không chọn tiện ích thì website không cho gửi lệnh và ESP32 cũng không bật ngõ ra đó. Khi quét QR khác, trạng thái cũ bị tắt trước khi xác thực. Sau khi khởi động lại, quét lại QR đang CHECKED_IN để nối lại remote.
+QR chỉ dùng để check-in và cấp quyền booking; nó không tự bật thiết bị. Sau check-in, người đặt mở mục **Remote thiết bị** trên website và bấm Bật/Tắt. ESP32 hỏi backend mỗi 5 giây để đồng bộ: **Đèn** điều khiển LED GPIO 41, **Quạt** điều khiển relay K1 qua GPIO 42 (kích LOW mặc định), **Loa** tượng trưng relay K2 qua GPIO 47. Booking không chọn tiện ích thì website không cho gửi lệnh và ESP32 cũng không bật ngõ ra đó. Khi quét QR khác, trạng thái cũ bị tắt trước khi xác thực. Sau khi khởi động lại, quét lại QR đang CHECKED_IN để nối lại remote.
 
 Các GPIO ngõ ra khai báo ở đầu `qr_outputs.h`; kiểm tra pinout đúng phiên bản board và đổi chân nếu chúng không được đưa ra header hoặc đang được dùng. GPIO chỉ phát tín hiệu logic: LED cần điện trở hạn dòng; quạt cần mạch driver phù hợp; relay cần module driver tương thích mức logic. Mặc định relay active-low; nếu module của bạn active-high, đổi `QR_RELAY_ON_LEVEL` thành `HIGH`. Không nối quạt hoặc cuộn relay trực tiếp vào GPIO. Chỉ dùng tải điện áp thấp trong demo; không đấu điện lưới.
 

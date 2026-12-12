@@ -508,7 +508,7 @@ static void startWifi() {
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("\n[WIFI] OK. Mở:  http://%s/\n", WiFi.localIP().toString().c_str());
   } else {
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(AP_SSID, AP_PASS);
     Serial.printf("\n[WIFI] Không vào được WiFi. Phát WiFi \"%s\" (pass %s). Mở:  http://%s/\n",
                   AP_SSID, AP_PASS, WiFi.softAPIP().toString().c_str());
@@ -518,6 +518,8 @@ static void startWifi() {
 
 // ======================= SETUP / LOOP =======================
 void setup() {
+  beginQrOutputs();
+  beginBackupButtons();
   Serial.begin(115200);
   delay(1500);
   Serial.println("\n== ESP32-S3 CAM QR reader ==");
@@ -534,7 +536,7 @@ void setup() {
 
   beginQrDisplay();
   beginQrPresenceSensor();
-  beginQrOutputs();
+
 
   if (!initCamera()) { delay(2000); ESP.restart(); }
 
@@ -548,10 +550,17 @@ void setup() {
 }
 
 void loop() {
+  static uint32_t lastRecovery = 0;
+  if (millis() - lastRecovery >= 15000) {
+    lastRecovery = millis();
+    if (WiFi.status() != WL_CONNECTED) WiFi.reconnect();
+    else if (!getSelectedQrRoomId() && qrAuthMutex) loadQrRooms();
+  }
   pollQrRoomSelector();
   pollQrPresenceSensor();
   pollQrLcdRoomScroll();
   pollQrLcdStatus();
+  pollBackupControls();
   pollQrEndBuzzer();
   vTaskDelay(pdMS_TO_TICKS(10));
 }

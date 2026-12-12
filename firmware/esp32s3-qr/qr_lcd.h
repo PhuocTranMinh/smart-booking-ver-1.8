@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+
 #ifndef QR_LCD_SDA_PIN
 #define QR_LCD_SDA_PIN 38
 #endif

@@ -110,11 +110,21 @@ Nếu chưa cấu hình credential Firestore, Render chạy SQLite trên filesys
 
 Các hạng mục chưa thể hoàn tất chỉ bằng demo web:
 
-1. **Phần cứng:** đã có sketch ESP32-S3 quét QR, gửi backend và điều khiển LED/quạt/relay theo tiện ích booking; chưa có cảm biến PIR, watchdog, FSM đầy đủ, xác nhận lệnh phần cứng hoặc kiểm chứng trên board thật. Backend nhận/gửi MQTT khi cấu hình broker.
+1. Firmware ESP32-S3 có quét QR, điều khiển ngõ ra theo tiện ích đã đặt và đọc PIR. Mã xử lý PIR nằm trong [qr_presence.h](firmware/esp32s3-qr/qr_presence.h). Việc xác minh từ cảm biến thật đến trạng thái trên web còn chờ log hoặc video trên board.
 2. **Chatbot AI:** dùng Groq `openai/gpt-oss-20b` để trả lời câu hỏi chưa có mẫu; các câu hỏi booking và dữ liệu phòng vẫn do code cục bộ xử lý. Cần đặt `GROQ_API_KEY` trong Render Secret.
-3. **Kiểm thử nghiệm thu:** chưa chạy bộ 100 câu tiếng Việt, thử đặt đồng thời tải cao, đo thời gian QR dưới 2 giây, thử ngắt mạng/khôi phục với controller thật, hoặc xác minh quyền trên deployment Render/Firestore. Các mục này cần môi trường nghiệm thu và thiết bị/broker thật; không nên coi mô phỏng local là bằng chứng đã đạt.
+3. Kiểm thử nghiệm thu tính đến 12/12/2026 có 7/11 mục đã kiểm chứng ở tầng backend local với SQLite. Các mục 1, 2, 4, 5, 9, 10, 11 lần lượt gồm kết quả tìm phòng Web/chatbot, hội thoại nhiều lượt, chống đặt trùng, xác thực QR, kết thúc phiên và tắt thiết bị mô phỏng, phân quyền, audit log. Ca đồng thời cho kết quả 1/12 yêu cầu tạo được booking. Mục 8 đã kiểm tra telemetry mô phỏng. Các mục 3, 6, 7 còn thiếu bảng chấm 100 câu, số đo xác thực QR qua Wi-Fi và log mất/kết nối lại trên ESP32.
 4. **Tài khoản:** user/admin demo vẫn được định nghĩa trong app; tài khoản đăng ký được lưu trong `users` với mật khẩu đã băm. Phiên đăng nhập nằm trong RAM, chưa dùng Firebase Authentication. Không dùng tài khoản demo cho dữ liệu người dùng thật.
 
 Nếu không dùng Git trên máy, giải nén ZIP rồi vào repo GitHub trên trình duyệt → **Add file → Upload files**, tải các file đã cập nhật lên đúng thư mục project và chọn **Commit changes**; Render sẽ tự deploy theo cấu hình repo. Không upload `.venv`, `rooms.db`, `__pycache__` hoặc JSON service account. Nếu deploy Firestore, giữ nguyên Secret File/biến môi trường Firebase ở Render và kiểm tra lại `/api/health` sau deploy.
 
-Các chỉnh sửa trong bản này mới được kiểm tra cú pháp Python và JavaScript; chưa kết nối Firestore/broker thật để kiểm chứng hành vi trên dịch vụ.
+### Kế hoạch kiểm thử và PCB từ 12/12/2026
+
+PCB là hạng mục bổ sung. Phương án dự kiến là làm bo cắm module ESP32-S3 camera đang dùng. Hiện có [sơ đồ đấu dây](docs/so-do-dau-day.svg). Trước khi vẽ mạch, đối chiếu pinout, kích thước và đầu nối với đúng phiên bản board thực tế.
+
+| Ngày | Kiểm thử theo PDF | Công việc PCB và đầu ra |
+|---|---|---|
+| 12/12 | Chuẩn bị 100 câu có đáp án, chạy và chấm riêng ngày/giờ, số người, tiện ích. Lưu các câu sai. | Chốt danh sách linh kiện (BOM), bảng chân và kích thước module. Vẽ sơ đồ nguyên lý cho nguồn, ESP32-S3, PIR, LCD, nút bấm, buzzer và các ngõ ra đèn/quạt/relay. |
+| 13/12 | Dùng bộ phần cứng đang có để đo độ trễ QR qua Wi-Fi, thử mất/kết nối lại và ghi chuyển trạng thái PIR lên web. Dành riêng một lượt thuê dài hơn 10 phút cho thời gian giữ hiện diện của PIR. | Đối chiếu sơ đồ với bộ phần cứng vừa thử, kiểm tra quy tắc điện (ERC), xác nhận footprint và bố trí linh kiện. Chừa chỗ cho camera quét QR, anten và cổng USB. |
+| 14/12 | Chạy lại ca đặt trùng trên Firestore bằng phòng thử, xử lý các lỗi phát hiện và tổng hợp minh chứng cho 11 mục. | Hoàn tất đi dây, kiểm tra quy tắc thiết kế (DRC), kiểm tra bản in 1:1 với module thật rồi xuất bộ file sản xuất Gerber, file khoan và BOM. |
+
+Sau khi nhận PCB, kiểm tra nguồn, lắp module và chạy lại QR, PIR, remote và tự tắt cuối phiên trên bo đã lắp. Chốt mốc này theo ngày nhận bo.

@@ -300,8 +300,16 @@ def init_firestore() -> None:
     global FIRESTORE, FIRESTORE_BOOTSTRAP_PENDING
     credentials_json = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
     credentials_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    local_key = None
     if not credentials_json and not credentials_path:
-        return
+        if os.getenv("RENDER"):
+            raise RuntimeError("Render cần FIREBASE_SERVICE_ACCOUNT_JSON hoặc GOOGLE_APPLICATION_CREDENTIALS để lưu booking và tài khoản vào Firestore.")
+        if not os.getenv("ROOM_DB"):
+            candidates = [BASE / "firebase-service-account.json", *sorted(BASE.glob(f"{FIREBASE_PROJECT_ID}-firebase-adminsdk-*.json"))]
+            local_key = next((path for path in candidates if path.is_file()), None)
+        if local_key is None:
+            print(f"Database: SQLite ({DB_PATH})", flush=True)
+            return
     if firestore is None:
         raise RuntimeError("Thiếu google-cloud-firestore; hãy cài requirements.txt")
     if credentials_json:
@@ -309,8 +317,14 @@ def init_firestore() -> None:
         credentials = service_account.Credentials.from_service_account_info(info)
         project_id = os.getenv("FIREBASE_PROJECT_ID", info.get("project_id", FIREBASE_PROJECT_ID))
         FIRESTORE = firestore.Client(project=project_id, credentials=credentials)
+    elif local_key:
+        credentials = service_account.Credentials.from_service_account_file(str(local_key))
+        if credentials.project_id != FIREBASE_PROJECT_ID:
+            raise RuntimeError("Project của service account local khác FIREBASE_PROJECT_ID")
+        FIRESTORE = firestore.Client(project=FIREBASE_PROJECT_ID, credentials=credentials)
     else:
         FIRESTORE = firestore.Client(project=FIREBASE_PROJECT_ID)
+    print(f"Database: Firestore ({FIRESTORE.project})", flush=True)
     # Bootstrap/migrations are one-time work. Previously every Render restart
     # re-read many room, user, device, and booking documents, consuming quota.
     marker = FIRESTORE.collection("app_meta").document("render_bootstrap_v1")
@@ -1329,6 +1343,9 @@ def create_user_account(username: str, name: str, password: str) -> dict[str, st
     }
     if FIRESTORE is not None:
         ref = FIRESTORE.collection("users").document(key)
+        legacy = FIRESTORE.collection("app_meta").document("auth").collection("users").document(key)
+        if legacy.get(field_paths=["user_id"]).exists:
+            raise HTTPException(409, "Tên tài khoản này đã được sử dụng")
         try:
             ref.create(account)
         except Exception as exc:
@@ -1533,6 +1550,7 @@ def health():
     # especially when the project has reached its daily read quota.
     return {
         "status": "ok", "database": "firestore", "firestore_configured": True,
+        "firestore_project": FIRESTORE.project,
         "bootstrap_pending": FIRESTORE_BOOTSTRAP_PENDING, **ai_status,
     }
 
@@ -1748,7 +1766,13 @@ def list_bookings(identity: dict[str, str] = Depends(current_user)):
                 raise HTTPException(503, "Firestore đang giới hạn lượt đọc. Thử tải lại sau ít phút.") from exc
             raise
         items.sort(key=lambda item: (item.get("created_vn", item.get("created", "")), item["id"]), reverse=True)
-        return [booking_view(item) for item in items[:50]]
+        current = now()
+        return [
+            booking_view(item) for index, item in enumerate(items)
+            if index < 50 or (
+                item.get("status") in ("CONFIRMED", "CHECKED_IN") and parse_dt(item["end"]) > current
+            )
+        ]
     with db() as c:
         rows = c.execute(
             "SELECT * FROM bookings WHERE user_id=? "
@@ -2057,6 +2081,30 @@ def iot_rooms(x_device_key: Optional[str] = Header(default=None)):
     return PlainTextResponse("\n".join(rows), media_type="text/plain; charset=utf-8")
 
 
+class IoTPresenceIn(BaseModel):
+    room_id: int
+    occupied: bool
+
+
+@app.post("/api/iot/presence")
+def report_presence(data: IoTPresenceIn, x_device_key: Optional[str] = Header(default=None)):
+    expected = os.getenv("IOT_DEVICE_KEY", "").strip()
+    if not expected or not hmac.compare_digest(x_device_key or "", expected):
+        raise HTTPException(401, "Thiết bị chưa được xác thực")
+    seen = stamp(now())
+    if FIRESTORE is not None:
+        found = fs_update_room(data.room_id, {"occupied": data.occupied, "online": True, "last_seen": seen})
+    else:
+        with db() as connection:
+            found = connection.execute(
+                "UPDATE rooms SET occupied=?,online=1,last_seen=? WHERE id=?",
+                (data.occupied, seen, data.room_id),
+            ).rowcount
+    if not found:
+        raise HTTPException(404, "Không tìm thấy phòng")
+    return {"ok": True}
+
+
 @app.post("/api/iot/room-state")
 def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(default=None)):
     """Return the web-selected output states for this active checked-in QR."""
@@ -2114,7 +2162,7 @@ def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(defaul
 @app.get("/api/qr/image")
 def qr_image(token: str):
     import qrcode
-    image = qrcode.make(token)
+    image = qrcode.make(token, box_size=24)
     stream = io.BytesIO()
     image.save(stream, format="PNG")
     stream.seek(0)

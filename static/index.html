@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#33254b">
 <title>Smart Study Room · HCMUTE</title>
-<link rel="stylesheet" href="/static/visual-refresh.css?v=auth-visibility-1">
+<link rel="stylesheet" href="/static/visual-refresh.css?v=qr-until-end-1">
 </head><body>
 <section id="login" class="login-screen">
   <div class="login-visual">
@@ -62,6 +62,6 @@
 <section class="admin-panel"><h2>Chỉnh sửa thông tin phòng</h2><div class="room-editor"><label>Phòng<select id="edit-room" onchange="fillRoomEditor()"></select></label><label>Tên phòng<input id="edit-name"></label><label>Sức chứa<input id="edit-capacity" type="number" min="1"></label><label>Giá mỗi giờ (₫)<input id="edit-rate" type="number" min="0"></label><button class="search" onclick="saveRoom()">Lưu thông tin phòng</button></div><div class="room-editor amenity-assignment"><label>Gán tiện ích cho phòng<select id="amenity-room" onchange="fillRoomAmenities()"></select></label><label class="amenity-select-label">Chọn tiện ích<select id="room-amenities-select" multiple title="Giữ Ctrl để chọn nhiều tiện ích"></select></label><button class="search" onclick="saveRoomAmenities()">Lưu tiện ích phòng</button></div></section>
 <section class="admin-panel"><h2>Cài đặt thời gian thuê</h2><label>Bước giờ bắt đầu (giờ Việt Nam)<select id="policy-step" onchange="bookingPolicyDirty=true"><option value="30">Mỗi 30 phút</option><option value="1">Từng phút</option></select></label><h3>Thời lượng cho phép</h3><p class="admin-amenity-note">Chọn các mức cố định. Có 1–2 phút để thử và các mức nguyên tiếng; không có thời lượng lẻ như 1 tiếng 30 phút.</p><div id="policy-duration-options" class="policy-duration-options"></div><button class="search" onclick="saveBookingPolicy()">Lưu cài đặt thời gian</button></section>
 <section class="admin-panel"><h2>Tiện ích thiết bị</h2><p class="admin-amenity-note">Admin có thể bật/tắt và chỉnh phí theo giờ cho đèn, quạt, loa. Khi người dùng chọn tiện ích, phí sẽ được cộng vào booking cùng giá phòng.</p><div id="amenity-admin-list" class="amenity-admin-list"></div></section>
-<section class="admin-panel"><h2>Lịch đặt gần đây</h2><div class="table-wrap"><table><thead><tr><th>Phòng</th><th>Người đặt</th><th>Thời gian</th><th>Trạng thái</th><th>Tiện ích</th><th>Chi phí</th></tr></thead><tbody id="admin-bookings"></tbody></table></div></section>
+<section class="admin-panel"><h2>Lịch đặt gần đây</h2><div class="table-wrap"><table><thead><tr><th>Phòng</th><th>Người đặt</th><th>Đặt lúc (giờ VN)</th><th>Bắt đầu thuê</th><th>Trạng thái</th><th>Tiện ích</th><th>Chi phí</th></tr></thead><tbody id="admin-bookings"></tbody></table></div></section>
 <section class="admin-panel"><h2>Audit log gần đây</h2><div class="table-wrap"><table><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Chi tiết</th></tr></thead><tbody id="admin-audit"></tbody></table></div></section><footer>SMART STUDY ROOM <span>HCMUTE · Quản trị phòng học</span></footer>
-</main></div><div id="toast"></div><script src="/static/app.js?v=auth-visibility-1"></script></body></html>
+</main></div><div id="toast"></div><script src="/static/app.js?v=qr-until-end-1"></script></body></html>

@@ -189,8 +189,12 @@ td button { margin: 3px 0; }
 .modal-card { position: relative; display: grid; gap: 14px; width: min(460px,100%); max-height: calc(100dvh - 28px); overflow: auto; padding: 26px; background: var(--card); border-radius: 14px; }
 .modal-card h2 { font-size: 1.6rem; padding-right: 38px; }
 .close { position: absolute; top: 8px; right: 8px; border: 0; background: transparent; font-size: 1.45rem; }
-.qr-large { width: min(320px,100%); margin: auto; image-rendering: pixelated; }
-.qr-download, .qr-modal { text-align: center; }
+.qr-viewer { width: min(800px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 16px); padding: 0; color: var(--ink); background: var(--card); border: var(--outline); border-radius: 16px; }
+.qr-viewer::backdrop { background: #101324db; }
+.qr-content { position: relative; display: grid; justify-items: center; gap: 10px; padding: 12px; }
+.qr-content h2 { text-align: center; padding: 4px 42px; font-size: clamp(1.1rem, 3vw, 1.6rem); }
+.qr-content .qr-large { display: block; width: min(100%, 740px, calc(100dvh - 164px)); aspect-ratio: 1; height: auto; image-rendering: pixelated; background: white; }
+.qr-download { text-align: center; }
 .booking-amenity-list { display: grid; gap: 7px; }
 .booking-amenity-option { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); padding: 9px; border-radius: 6px; }
 .amenity-cost-summary { padding: 12px; background: var(--paper); font-weight: 650; }

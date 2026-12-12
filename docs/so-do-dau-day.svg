@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1550" viewBox="0 0 1440 1550"><title>Sơ đồ nối dây bộ điều khiển phòng ESP32-S3</title><style>text{font-family:'Segoe UI',Arial,sans-serif;fill:#163348}.h{font-size:24px;font-weight:650}.p{font-size:18px}.n{font-size:16px;fill:#486174}.big{font-size:37px;font-weight:700}</style><rect width="1440" height="1550" fill="#f1f5f7"/>
+<text x="35" y="58" class="big">Sơ đồ nối dây  /  ESP32-S3 CAM + OV3660</text>
+<text x="35" y="96" class="p">Mỗi đường ngang là một dây. Các điểm GND điều khiển nối chung. Đọc tên in trên module trước khi đấu.</text>
+<rect x="35" y="125" width="675" height="340" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="58" y="163" class="h">01   Nguồn điều khiển</text>
+<text x="59" y="209" class="p">Nguồn ổn áp +5 V</text>
+<path d="M305 203h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="203" r="4" fill="#087d73"/><circle cx="360" cy="203" r="4" fill="#087d73"/>
+<text x="378" y="209" class="p">Chân VIN ESP32 + VCC LCD + VCC relay</text>
+<text x="59" y="248" class="p">Nguồn ổn áp GND (−)</text>
+<path d="M305 242h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="242" r="4" fill="#087d73"/><circle cx="360" cy="242" r="4" fill="#087d73"/>
+<text x="378" y="248" class="p">GND ESP32 + GND module + quạt (−)</text>
+<text x="59" y="287" class="p">GND từng module</text>
+<path d="M305 281h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="281" r="4" fill="#087d73"/><circle cx="360" cy="281" r="4" fill="#087d73"/>
+<text x="378" y="287" class="p">GND chung</text>
+<text x="59" y="445" class="n">Nguồn ổn áp 5 V cấp vào VIN và các tải 5 V. GND nối chung toàn mạch.</text>
+<rect x="730" y="125" width="675" height="340" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="753" y="163" class="h">02   LCD 16×2 I²C nối trực tiếp</text>
+<text x="754" y="209" class="p">GPIO 38 (SDA)</text><path d="M1000 203h55" stroke="#087d73" stroke-width="3"/><text x="1073" y="209" class="p">SDA của LCD</text>
+<text x="754" y="248" class="p">GPIO 39 (SCL)</text><path d="M1000 242h55" stroke="#087d73" stroke-width="3"/><text x="1073" y="248" class="p">SCL của LCD</text>
+<text x="754" y="287" class="p">Nguồn +5 V ổn áp (cùng chân VIN)</text><path d="M1000 281h55" stroke="#087d73" stroke-width="3"/><text x="1073" y="287" class="p">VCC LCD (5 V từ VIN)</text>
+<text x="754" y="326" class="p">GND chung</text><path d="M1000 320h55" stroke="#087d73" stroke-width="3"/><text x="1073" y="326" class="p">GND của LCD</text>
+<text x="754" y="422" class="n">SDA/SCL nối trực tiếp như hiện bạn đang dùng.</text>
+<text x="754" y="445" class="n">LCD và relay lấy 5 V. Nối GND nguồn 5 V với GND ESP32.</text>
+<rect x="35" y="485" width="675" height="325" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="58" y="523" class="h">03   Bốn nút thường hở</text>
+<text x="59" y="569" class="p">GPIO 40</text>
+<path d="M305 563h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="563" r="4" fill="#087d73"/><circle cx="360" cy="563" r="4" fill="#087d73"/>
+<text x="378" y="569" class="p">Chân A nút chọn phòng</text>
+<text x="59" y="608" class="p">GPIO 14</text>
+<path d="M305 602h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="602" r="4" fill="#087d73"/><circle cx="360" cy="602" r="4" fill="#087d73"/>
+<text x="378" y="608" class="p">Chân A nút đèn</text>
+<text x="59" y="647" class="p">GPIO 1</text>
+<path d="M305 641h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="641" r="4" fill="#087d73"/><circle cx="360" cy="641" r="4" fill="#087d73"/>
+<text x="378" y="647" class="p">Chân A nút quạt</text>
+<text x="59" y="686" class="p">GPIO 2</text>
+<path d="M305 680h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="680" r="4" fill="#087d73"/><circle cx="360" cy="680" r="4" fill="#087d73"/>
+<text x="378" y="686" class="p">Chân A nút loa/relay</text>
+<text x="59" y="725" class="p">Chân B của cả bốn nút</text>
+<path d="M305 719h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="719" r="4" fill="#087d73"/><circle cx="360" cy="719" r="4" fill="#087d73"/>
+<text x="378" y="725" class="p">GND chung</text>
+<text x="59" y="767" class="n">Với nút 4 chân, chọn hai chân chỉ thông nhau khi nhấn.</text>
+<text x="59" y="790" class="n">Firmware bật INPUT_PULLUP. Mỗi nút chỉ cần hai dây.</text>
+<rect x="730" y="485" width="675" height="325" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="753" y="523" class="h">04   PIR, LED phòng và buzzer</text>
+<text x="754" y="569" class="p">OUT của PIR (logic 3,3 V)</text>
+<path d="M1000 563h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="563" r="4" fill="#087d73"/><circle cx="1055" cy="563" r="4" fill="#087d73"/>
+<text x="1073" y="569" class="p">GPIO 21</text>
+<text x="754" y="608" class="p">VCC / GND của PIR</text>
+<path d="M1000 602h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="602" r="4" fill="#087d73"/><circle cx="1055" cy="602" r="4" fill="#087d73"/>
+<text x="1073" y="608" class="p">Nguồn đúng loại PIR / GND</text>
+<text x="754" y="647" class="p">GPIO 41</text>
+<path d="M1000 641h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="641" r="4" fill="#087d73"/><circle cx="1055" cy="641" r="4" fill="#087d73"/>
+<text x="1073" y="647" class="p">Điện trở 330 Ω → anode LED</text>
+<text x="754" y="686" class="p">Cathode LED</text>
+<path d="M1000 680h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="680" r="4" fill="#087d73"/><circle cx="1055" cy="680" r="4" fill="#087d73"/>
+<text x="1073" y="686" class="p">GND chung</text>
+<text x="754" y="725" class="p">GPIO 48</text>
+<path d="M1000 719h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="719" r="4" fill="#087d73"/><circle cx="1055" cy="719" r="4" fill="#087d73"/>
+<text x="1073" y="725" class="p">IN của buzzer chủ động</text>
+<text x="754" y="764" class="p">VCC / GND của buzzer</text>
+<path d="M1000 758h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="758" r="4" fill="#087d73"/><circle cx="1055" cy="758" r="4" fill="#087d73"/>
+<text x="1073" y="764" class="p">Nguồn đúng loại buzzer / GND</text>
+<text x="754" y="790" class="n">Dùng module buzzer có driver, kích HIGH bằng tín hiệu 3,3 V.</text>
+<rect x="35" y="830" width="675" height="395" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="58" y="868" class="h">05   Relay K1 điều khiển quạt DC</text>
+<text x="59" y="914" class="p">GPIO 42</text>
+<path d="M305 908h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="908" r="4" fill="#087d73"/><circle cx="360" cy="908" r="4" fill="#087d73"/>
+<text x="378" y="914" class="p">IN của K1 (kích LOW mặc định)</text>
+<text x="59" y="953" class="p">VCC của module K1</text>
+<path d="M305 947h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="947" r="4" fill="#087d73"/><circle cx="360" cy="947" r="4" fill="#087d73"/>
+<text x="378" y="953" class="p">Nguồn +5 V ổn áp</text>
+<text x="59" y="992" class="p">GND của module K1</text>
+<path d="M305 986h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="986" r="4" fill="#087d73"/><circle cx="360" cy="986" r="4" fill="#087d73"/>
+<text x="378" y="992" class="p">GND chung với ESP32</text>
+<text x="59" y="1031" class="p">Nguồn +5 V ổn áp → COM relay K1</text>
+<path d="M305 1025h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="1025" r="4" fill="#087d73"/><circle cx="360" cy="1025" r="4" fill="#087d73"/>
+<text x="378" y="1031" class="p">COM của K1</text>
+<text x="59" y="1070" class="p">NO của K1</text>
+<path d="M305 1064h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="1064" r="4" fill="#087d73"/><circle cx="360" cy="1064" r="4" fill="#087d73"/>
+<text x="378" y="1070" class="p">Dây (+) của quạt</text>
+<text x="59" y="1109" class="p">Dây (−) của quạt</text>
+<path d="M305 1103h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="1103" r="4" fill="#087d73"/><circle cx="360" cy="1103" r="4" fill="#087d73"/>
+<text x="378" y="1109" class="p">GND chung</text>
+<text x="59" y="1182" class="n">NC để trống. Quạt 5 V lấy nguồn qua tiếp điểm COM–NO của relay K1.</text>
+<text x="59" y="1205" class="n">Khi relay đóng, dòng đi từ (+) qua COM–NO, qua quạt rồi về (−).</text>
+<rect x="730" y="830" width="675" height="395" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="753" y="868" class="h">06   Relay K2 đại diện cho mục Loa trên web</text>
+<text x="754" y="914" class="p">GPIO 47</text>
+<path d="M1000 908h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="908" r="4" fill="#087d73"/><circle cx="1055" cy="908" r="4" fill="#087d73"/>
+<text x="1073" y="914" class="p">IN của K2 (kích LOW)</text>
+<text x="754" y="953" class="p">VCC của module K2</text>
+<path d="M1000 947h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="947" r="4" fill="#087d73"/><circle cx="1055" cy="947" r="4" fill="#087d73"/>
+<text x="1073" y="953" class="p">Nguồn +5 V ổn áp</text>
+<text x="754" y="992" class="p">GND của module K2</text>
+<path d="M1000 986h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="986" r="4" fill="#087d73"/><circle cx="1055" cy="986" r="4" fill="#087d73"/>
+<text x="1073" y="992" class="p">GND chung với ESP32</text>
+<text x="754" y="1031" class="p">COM của K2</text>
+<path d="M1000 1025h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="1025" r="4" fill="#087d73"/><circle cx="1055" cy="1025" r="4" fill="#087d73"/>
+<text x="1073" y="1031" class="p">Để trống</text>
+<text x="754" y="1070" class="p">NO của K2</text>
+<path d="M1000 1064h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="1064" r="4" fill="#087d73"/><circle cx="1055" cy="1064" r="4" fill="#087d73"/>
+<text x="1073" y="1070" class="p">NO của K2</text>
+<text x="754" y="1109" class="p">NC của K2</text>
+<path d="M1000 1103h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="1103" r="4" fill="#087d73"/><circle cx="1055" cy="1103" r="4" fill="#087d73"/>
+<text x="1073" y="1109" class="p">Để trống</text>
+<text x="754" y="1182" class="n">VCC module relay K2 nối VIN (5 V). IN nhận GPIO 47 (kích LOW).</text>
+<text x="754" y="1205" class="n">COM, NO, NC để trống. Relay chỉ tượng trưng mục Loa trên web.</text>
+<rect x="35" y="1245" width="675" height="270" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="58" y="1283" class="h">07   Camera OV3660</text>
+<text x="59" y="1329" class="p">Cáp dẹt OV3660</text>
+<path d="M305 1323h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="1323" r="4" fill="#087d73"/><circle cx="360" cy="1323" r="4" fill="#087d73"/>
+<text x="378" y="1329" class="p">Socket camera trên board</text>
+<text x="59" y="1449" class="n">Tín hiệu camera theo sketch: SDA/SCL = 4/5, XCLK = 15, PCLK = 13.</text>
+<text x="59" y="1472" class="n">VSYNC/HREF = 6/7. D0…D7 lần lượt = 11, 9, 8, 10, 12, 18, 17, 16.</text>
+<text x="59" y="1495" class="n">Các đường này đã đi qua cáp camera.</text>
+<rect x="730" y="1245" width="675" height="270" rx="15" fill="white" stroke="#c4d2dc"/>
+<text x="753" y="1283" class="h">08   Trước khi cấp nguồn</text>
+<text x="754" y="1380" class="n">Ngắt USB và nguồn ngoài trong lúc đấu.</text>
+<text x="754" y="1403" class="n">Không cấp đồng thời 5 V ngoài và USB nếu board không có mạch chống cấp ngược.</text>
+<text x="754" y="1426" class="n">Với module 2 kênh: IN1 = GPIO 42, IN2 = GPIO 47.</text>
+<text x="754" y="1449" class="n">Firmware mặc định K1 và K2 kích LOW. Nếu module chỉ có</text>
+<text x="754" y="1472" class="n">một mức kích chung, chỉnh firmware cho khớp trước khi gắn tải.</text>
+<text x="754" y="1495" class="n">Sơ đồ dùng tải DC điện áp thấp.</text>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1000" viewBox="0 0 1400 1000">
+<defs><style>text{font-family:Arial,sans-serif;fill:#172033}.title{font-size:30px;font-weight:700}.sub{font-size:15px;fill:#526078}.head{font-size:19px;font-weight:700}.body{font-size:15px}.small{font-size:13px;fill:#46536a}.pin{font-size:14px;font-weight:700}.box{fill:#fff;stroke:#bac6d8;stroke-width:2}.esp{fill:#eaf1ff;stroke:#4776c5;stroke-width:3}.wire{fill:none;stroke-width:3}.sig{stroke:#4776c5}.gnd{stroke:#263248}.pwr{stroke:#d45050}.i2c{stroke:#7b55b2}.gpio{stroke:#299267}.note{fill:#fff8df;stroke:#d8b85b;stroke-width:1.5}</style></defs>
+<rect width="1400" height="1000" fill="#f5f7fb"/><text x="60" y="58" class="title">Sơ đồ kết nối — ESP32-S3-CAM Smart Room QR</text><text x="60" y="88" class="sub">Theo pin trong firmware hiện tại · nguồn 5V ổn định · các module dùng chung GND</text>
+<!-- central board -->
+<rect x="500" y="190" width="400" height="585" rx="22" class="esp"/><text x="700" y="230" text-anchor="middle" class="head">ESP32-S3-CAM</text><text x="700" y="255" text-anchor="middle" class="small">camera OV3660 gắn trực tiếp trên board</text>
+<text x="530" y="302" class="pin">GPIO 40</text><text x="530" y="340" class="pin">GPIO 14 / 1 / 2</text><text x="530" y="390" class="pin">GPIO 38 SDA</text><text x="530" y="425" class="pin">GPIO 39 SCL</text><text x="530" y="475" class="pin">GPIO 21</text><text x="530" y="520" class="pin">GPIO 48</text><text x="530" y="575" class="pin">GPIO 41</text><text x="530" y="620" class="pin">GPIO 42</text><text x="530" y="665" class="pin">GPIO 47</text><text x="530" y="730" class="pin">5V · GND</text>
+<!-- room button -->
+<rect x="70" y="245" width="300" height="105" rx="14" class="box"/><text x="95" y="278" class="head">Nút chọn phòng</text><text x="95" y="307" class="body">GPIO 40 ── nút nhấn ── GND</text><text x="95" y="331" class="small">INPUT_PULLUP · không cần điện trở</text><path d="M370 296 H470 V302 H500" class="wire sig"/>
+<!-- buttons -->
+<rect x="70" y="380" width="300" height="150" rx="14" class="box"/><text x="95" y="412" class="head">Nút dự phòng điều khiển</text><text x="95" y="443" class="body">GPIO 14 — Đèn</text><text x="95" y="470" class="body">GPIO 1 — Quạt</text><text x="95" y="497" class="body">GPIO 2 — Loa / relay</text><text x="95" y="519" class="small">Mỗi nút nối GPIO tương ứng với GND</text><path d="M370 444 H460 V340 H500 M370 470 H475 V340 H500 M370 496 H490 V340 H500" class="wire sig"/>
+<!-- LCD -->
+<rect x="1020" y="205" width="310" height="145" rx="14" class="box"/><text x="1045" y="239" class="head">LCD 16×2 + backpack I²C</text><text x="1045" y="272" class="body">SDA → GPIO 38</text><text x="1045" y="297" class="body">SCL → GPIO 39</text><text x="1045" y="322" class="body">VCC → 5V nguồn chung · GND → GND chung</text><path d="M900 390 H960 V272 H1020 M900 425 H980 V297 H1020" class="wire i2c"/>
+<!-- PIR -->
+<rect x="1020" y="390" width="310" height="120" rx="14" class="box"/><text x="1045" y="423" class="head">Cảm biến PIR</text><text x="1045" y="455" class="body">OUT → GPIO 21</text><text x="1045" y="482" class="body">VCC theo module · OUT logic 3V3</text><path d="M900 475 H1020" class="wire sig"/>
+<!-- buzzer -->
+<rect x="1020" y="550" width="310" height="100" rx="14" class="box"/><text x="1045" y="583" class="head">Buzzer chủ động (dòng thấp)</text><text x="1045" y="615" class="body">+ → GPIO 48 · − → GND</text><path d="M900 520 H970 V600 H1020" class="wire sig"/>
+<!-- outputs -->
+<rect x="70" y="590" width="300" height="180" rx="14" class="box"/><text x="95" y="623" class="head">Các tải (qua driver)</text><text x="95" y="655" class="body">GPIO 41 → LED + điện trở</text><text x="95" y="683" class="body">GPIO 42 → IN relay K1 (quạt, kích LOW)</text><text x="95" y="711" class="body">GPIO 47 → relay K2 (loa)</text><text x="95" y="741" class="small">K1 active-low · K2 theo module</text><path d="M370 655 H455 V575 H500 M370 683 H470 V620 H500 M370 711 H485 V665 H500" class="wire gpio"/>
+<!-- power -->
+<rect x="1020" y="705" width="310" height="100" rx="14" class="box"/><text x="1045" y="738" class="head">Nguồn</text><text x="1045" y="770" class="body">Nguồn phù hợp từng module và tải DC</text><text x="1045" y="793" class="small">GND nguồn tải phải nối chung GND ESP32</text><path d="M900 730 H960 V755 H1020" class="wire pwr"/>
+<!-- camera/internal -->
+<rect x="500" y="805" width="400" height="105" rx="14" class="box"/><text x="525" y="838" class="head">Camera tích hợp trên board</text><text x="525" y="868" class="body">Không cần đấu dây ngoài; GPIO 4–18 và 6–13</text><text x="525" y="891" class="small">được firmware dùng cho camera — tránh dùng lại.</text>
+<rect x="70" y="825" width="300" height="105" rx="14" class="note"/><text x="95" y="858" class="head">Lưu ý an toàn</text><text x="95" y="887" class="small">GPIO không cấp tải trực tiếp. Quạt dùng MOSFET/driver;</text><text x="95" y="909" class="small">không đấu điện lưới trong demo.</text>
+<rect x="500" y="920" width="830" height="60" rx="12" class="note"/><text x="520" y="946" class="head">Quạt 5V qua tiếp điểm K1:</text><text x="790" y="946" class="body">+5V nguồn → COM · NO → quạt (+) · quạt (−) → GND nguồn chung</text><text x="520" y="970" class="small">Relay module: VCC → 5V, GND → GND chung, IN → GPIO 42. Dùng NO để quạt mặc định tắt; NC nếu muốn mặc định bật.</text>
+</svg>
+
+
+
+
+
