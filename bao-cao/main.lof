@@ -1,0 +1,16 @@
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {2.1}{\ignorespaces Kiến trúc hệ thống và các thành phần trao đổi dữ liệu}}{8}{figure.caption.18}%
+\contentsline {figure}{\numberline {2.2}{\ignorespaces Hai đường nhập nhu cầu thuê và điểm hội tụ tại máy chủ}}{12}{figure.caption.29}%
+\contentsline {figure}{\numberline {2.3}{\ignorespaces Ảnh minh họa ESP32-S3}}{13}{figure.caption.33}%
+\contentsline {figure}{\numberline {2.4}{\ignorespaces Đường đi của dữ liệu từ camera đến phản hồi nhận phòng}}{14}{figure.caption.35}%
+\contentsline {figure}{\numberline {2.5}{\ignorespaces Mô-đun cảm biến PIR tham khảo}}{14}{figure.caption.38}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {3.1}{\ignorespaces Quan hệ giữa dữ liệu danh mục, giao dịch và lịch sử}}{22}{figure.caption.56}%
+\contentsline {figure}{\numberline {3.2}{\ignorespaces Thuật toán lọc trên từng phòng trong một yêu cầu tra cứu hợp lệ}}{23}{figure.caption.59}%
+\contentsline {figure}{\numberline {3.3}{\ignorespaces Giao diện tra cứu phòng theo nhu cầu thuê (vị trí chèn ảnh)}}{23}{figure.caption.60}%
+\contentsline {figure}{\numberline {3.4}{\ignorespaces Các quyết định chính khi ghi nhận lượt thuê}}{25}{figure.caption.63}%
+\contentsline {figure}{\numberline {3.5}{\ignorespaces Luồng đặt phòng qua hội thoại, xét tại mỗi lượt nhắn}}{28}{figure.caption.69}%
+\contentsline {figure}{\numberline {3.6}{\ignorespaces Đề xuất thuê phòng trong cửa sổ chatbot (vị trí chèn ảnh)}}{29}{figure.caption.71}%
+\contentsline {figure}{\numberline {3.7}{\ignorespaces Chẩn đoán nguyên nhân chatbot không tìm thấy phòng}}{31}{figure.caption.75}%
+\contentsline {figure}{\numberline {3.8}{\ignorespaces Nhánh xác thực mã ở giao diện dành cho bộ điều khiển}}{33}{figure.caption.81}%

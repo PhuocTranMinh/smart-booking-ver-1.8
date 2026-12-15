@@ -1277,6 +1277,8 @@ class IoTQRIn(BaseModel):
 
 
 class IoTStateIn(BaseModel):
+    button_mask: int = Field(default=0, ge=0, le=7)
+    button_state: int = Field(default=0, ge=0, le=7)
     token: str = Field(min_length=1, max_length=2048)
     occupied: Optional[bool] = None
 
@@ -1935,9 +1937,9 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
                     raise HTTPException(409, "QR đã được dùng hoặc bị vô hiệu hóa")
                 if qr_record.get("room_id") != data.room_id or not hmac.compare_digest(str(qr_record.get("token_hash", "")), supplied_token_hash):
                     raise HTTPException(400, "QR không khớp với booking hoặc phòng này")
-            if now() < parse_dt(row["start"]) - timedelta(minutes=15):
-                raise HTTPException(403, "Check-in quá sớm")
-            if now() > parse_dt(row["end"]) + timedelta(minutes=15):
+            if now() < parse_dt(row["start"]):
+                raise HTTPException(403, "Chưa tới giờ check-in")
+            if now() >= parse_dt(row["end"]):
                 raise HTTPException(403, "Đã quá thời gian check-in")
             room_snapshot = fs_transaction_get_one(transaction, room_ref)
             if room_snapshot is None or not room_snapshot.exists:
@@ -1981,9 +1983,9 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
         reauthorize_active_booking = not activate_devices and row["status"] == "CHECKED_IN"
         if row["status"] != "CONFIRMED" and not reauthorize_active_booking:
             raise HTTPException(409, "Booking không còn ở trạng thái CONFIRMED")
-        if now() < parse_dt(row["start"]) - timedelta(minutes=15):
-            raise HTTPException(403, "Check-in quá sớm")
-        if now() > parse_dt(row["end"]) + timedelta(minutes=15):
+        if now() < parse_dt(row["start"]):
+            raise HTTPException(403, "Chưa tới giờ check-in")
+        if now() >= parse_dt(row["end"]):
             raise HTTPException(403, "Đã quá thời gian check-in")
         if reauthorize_active_booking:
             control_mask = booking_control_mask(dict(row))
@@ -2122,10 +2124,10 @@ def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(defaul
         if not booking_snapshot.exists:
             raise HTTPException(404, "Không tìm thấy booking")
         booking = booking_snapshot.to_dict() or {}
-        if booking.get("status") != "CHECKED_IN":
-            raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
         if now() >= parse_dt(booking["end"]):
             raise HTTPException(409, "Booking đã hết giờ")
+        if booking.get("status") != "CHECKED_IN":
+            raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
         try:
             room_id = int(booking["room_id"])
         except (KeyError, TypeError, ValueError):
@@ -2140,10 +2142,10 @@ def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(defaul
             if not booking_row:
                 raise HTTPException(404, "Không tìm thấy booking")
             booking = dict(booking_row)
-            if booking.get("status") != "CHECKED_IN":
-                raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
             if now() >= parse_dt(booking["end"]):
                 raise HTTPException(409, "Booking đã hết giờ")
+            if booking.get("status") != "CHECKED_IN":
+                raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
             room_row = connection.execute("SELECT * FROM rooms WHERE id=?", (booking["room_id"],)).fetchone()
             if not room_row:
                 raise HTTPException(404, "Không tìm thấy phòng")
@@ -2151,6 +2153,17 @@ def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(defaul
         room_id = int(booking["room_id"])
 
     control_mask = booking_control_mask(booking)
+    changes = {column: bool(data.button_state & bit)
+               for bit, column in ((1, "light_on"), (2, "fan_on"), (4, "speaker_on"))
+               if bit & data.button_mask & control_mask}
+    if changes:
+        if FIRESTORE is not None:
+            fs_update_room(room_id, changes)
+        else:
+            with db() as connection:
+                assignments = ", ".join(f"{col}=?" for col in changes)
+                connection.execute(f"UPDATE rooms SET {assignments} WHERE id=?", (*changes.values(), room_id))
+        room.update(changes)
     state_mask = (
         (1 if room.get("light_on") else 0)
         | (2 if room.get("fan_on") else 0)

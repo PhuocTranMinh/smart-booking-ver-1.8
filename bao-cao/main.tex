@@ -1,0 +1,186 @@
+\documentclass[a4paper, oneside, 13.5pt]{book}
+
+\usepackage{hmcutethesis} % Custom style file for formatting
+
+% Additional packages
+\usepackage{graphicx}
+\usepackage{amsmath, amssymb}
+%\usepackage{hyperref}
+\usepackage{setspace}
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{} % Xóa toàn bộ định dạng header và footer mặc định
+\renewcommand{\headrulewidth}{0pt} % Xóa đường kẻ ngang ở header (nếu không cần)
+\cfoot{\thepage} % Đặt số trang ở giữa footer (center footer)
+
+%%======== Thêm ==========
+ 
+\usepackage{amsfonts}
+\usepackage{algorithmic}
+\usepackage{textcomp}
+\usepackage{float}
+\usepackage{hyperref}
+\hypersetup{
+    hypertexnames=false, hidelinks
+}
+\usepackage{mathtools}
+% \usepackage{fontawesome5}
+% \usepackage{hyperref}
+\usepackage{pdfpages}
+\usepackage{etoolbox}
+\usepackage{rotating}
+\usepackage{siunitx}
+\usepackage{tabularx}
+\sisetup{
+    output-decimal-marker = {,},
+    table-number-alignment = center % Căn giữa các số trong cột
+}
+\usepackage{array} % Để sử dụng các lệnh định dạng cột
+% subcaption retained
+\usepackage{caption}
+\usepackage{subcaption} % Note: this package replaces subfigure and subfig
+\usepackage{graphicx} % For including images
+\usepackage{adjustbox}
+% \usepackage{amssymb}
+% \usepackage[bookmarks=false]{hyperref}
+\usepackage{pifont}
+\newcommand{\cmark}{\ding{51}}%
+\newcommand{\xmark}{\ding{55}}%
+
+\usepackage{multicol}
+\usepackage{multirow}
+
+%%========================================
+\usepackage{indentfirst}
+\renewcommand{\baselinestretch}{1.2}
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{1cm}
+\usepackage{titlesec}
+%\setcounter{secnumdepth}{4}
+\usepackage{array}
+\newcolumntype{P}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{M}[1]{>{\centering\arraybackslash}m{#1}}
+
+\titlespacing*{\section}{0pt}{20pt}{15pt} 
+%Heading 1
+\titleformat*{\section}{\fontsize{18pt}{0pt}\selectfont \bfseries}
+
+\titlespacing*{\subsection}{0pt}{15pt}{10pt} %Heading 2
+\titleformat*{\subsection}{\fontsize{16pt}{0pt}\selectfont \bfseries}
+
+\titlespacing*{\subsubsection}{0pt}{15pt}{10pt} %Heading 3
+\titleformat*{\subsubsection}{\fontsize{14pt}{0pt}\selectfont\bfseries }
+
+\titlespacing*{\paragraph}{0pt}{15pt}{0pt} %Heading 4
+\titleformat*{\paragraph}{\fontsize{13pt}{0pt}\selectfont \bfseries}
+
+\renewcommand{\figurename}{\fontsize{12pt}{0pt} Hình}
+% \renewcommand{\thefigure}{\thesection.\arabic{figure}}
+\renewcommand{\thefigure}{\thechapter.\arabic{figure}}
+\usepackage{caption}
+
+\renewcommand{\tablename}{\fontsize{12pt}{0pt} Bảng}
+% \renewcommand{\thetable}{\thesection.\arabic{table}}
+\renewcommand{\thetable}{\thechapter.\arabic{table}}
+\usepackage{caption}
+
+% \renewcommand{\theequation}{\thesection.\arabic{equation}}
+\renewcommand{\theequation}{\thechapter.\arabic{equation}}
+
+\newcolumntype{s}{>{\hsize=0.4\hsize}X}
+\newcolumntype{a}{>{\hsize=1.8\hsize}X}
+%%========================================
+
+
+
+
+\renewcommand{\contentsname}{Mục Lục}
+\renewcommand{\listfigurename}{Danh sách hình}
+\renewcommand{\listtablename}{Danh sách bảng}
+\renewcommand{\chaptername}{Chương}
+\renewcommand{\baselinestretch}{1.5}
+\renewcommand{\bibname}{TÀI LIỆU THAM KHẢO}
+
+% Bibliography style
+\bibliographystyle{IEEEtran}
+
+% Document layout
+\thesislayout
+\setstretch{1.5}
+\setlength{\parskip}{1em}
+
+
+% Custom Commands
+\cthesis{ĐỒ ÁN TỐT NGHIỆP}
+\ctname{HỆ THỐNG CHO THUÊ PHÒNG HỌC}
+
+\cstuname{TRẦN MINH PHƯỚC}
+\creport{KHÓA LUẬN TỐT NGHIỆP}
+\cnganh{NGÀNH CÔNG NGHỆ KỸ THUẬT MÁY TÍNH}
+\csSuperviseA{TS. Huỳnh Thế Thiện}
+\cttime{06/2026}
+
+\usetikzlibrary{positioning,shapes.geometric,arrows.meta}
+\tikzset{flowstep/.style={draw,rounded corners,align=center,text width=4.8cm,minimum height=8mm,font=\small},decision/.style={draw,diamond,aspect=3,align=center,inner sep=1pt,text width=3.3cm,font=\small},side/.style={flowstep,text width=3cm},edge/.style={-{Stealth},thick},every edge quotes/.style={font=\small}}
+\begin{document}
+
+\coverpage
+\subcoverpage
+
+% NHẬN XÉT =============================================
+% \newpage
+% \thispagestyle{empty}
+% \includepdf[pages=-, noautoscale=true, width=\paperwidth, height=\paperheight]{repository/nhanxet.pdf}
+
+% CHỈNH SỬA =============================================
+% \newpage
+% \thispagestyle{empty}
+% \includepdf[pages=-, noautoscale=true, width=\paperwidth, height=\paperheight]{repository/chinhsua.pdf}
+
+
+% Front Matter
+\frontmatter
+\include{repository/thongtindoan}
+\include{repository/nhanxet}
+\include{chapters/frontmatter} % For introduction, declaration, acknowledgment
+
+% Table of Contents
+\tableofcontents
+\listoffigures
+\listoftables
+
+\begin{abbreviation}
+\begin{table}[!h]
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{p{3cm} p{11cm}}
+\textbf{Các từ viết tắt} &  \textbf{Định nghĩa} \\
+\hline
+API & Giao diện lập trình ứng dụng \\
+HTTP & Giao thức truyền siêu văn bản \\
+HMAC & Mã xác thực thông điệp dùng hàm băm và khóa bí mật \\
+QR & Mã phản hồi nhanh \\
+UTC & Giờ phối hợp quốc tế \\
+\hline
+\end{tabular}
+\end{table}
+\end{abbreviation}	
+
+% Main Matter
+\mainmatter
+\include{chapters/chapter1}
+\include{chapters/chapter2}
+\include{chapters/chapter3}
+
+
+
+
+% Bibliography
+\cleardoublepage\phantomsection\addcontentsline{toc}{chapter}{TÀI LIỆU THAM KHẢO}
+\bibliography{TAILIEUTHAMKHAO}
+
+
+
+\end{document}
+

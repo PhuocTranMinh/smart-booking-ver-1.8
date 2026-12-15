@@ -1,4 +1,5 @@
 #pragma once
+#include "driver/gpio.h"
 
 // Use GPIOs exposed and unused on your exact ESP32-S3-CAM board.
 #ifndef QR_AUX_LED_PIN
@@ -27,6 +28,8 @@ static constexpr uint8_t qrRelayOffLevel = QR_RELAY_ON_LEVEL == HIGH ? LOW : HIG
 static constexpr uint8_t qrFanRelayOffLevel = QR_FAN_RELAY_ON_LEVEL == HIGH ? LOW : HIGH;
 
 static void beginQrOutputs() {
+  gpio_set_level((gpio_num_t)QR_FAN_RELAY_PIN, qrFanRelayOffLevel);
+  gpio_set_level((gpio_num_t)QR_RELAY_DRIVER_PIN, qrRelayOffLevel);
   pinMode(QR_AUX_LED_PIN, OUTPUT);
   pinMode(QR_FAN_RELAY_PIN, OUTPUT);
   pinMode(QR_RELAY_DRIVER_PIN, OUTPUT);

@@ -1,0 +1,163 @@
+\chapter{CƠ SỞ CÔNG NGHỆ VÀ KIẾN TRÚC HỆ THỐNG CHO THUÊ PHÒNG HỌC}\label{ch:coso}
+Một lần nhấn nút bật quạt trên website liên quan đến ba quyết định ở ba nơi khác nhau. Trình duyệt ghi nhận thiết bị người thuê muốn bật. Máy chủ xác định tài khoản có quyền điều khiển quạt trong lượt thuê hiện tại hay không. Bộ điều khiển tại phòng nhận trạng thái và tác động lên ngõ ra. Muốn giải thích một lệnh điều khiển, cần lần ngược từ ngõ ra đến tiện ích đã đăng ký, lượt nhận phòng và giao dịch thuê ban đầu. Chương này xem xét cả hai chiều của quá trình đó.
+\section{Kiến trúc tổng thể}
+Hình~\ref{fig:arch} thể hiện hai đường giao tiếp hội tụ tại máy chủ. Trình duyệt gửi yêu cầu đặt hoặc điều khiển. Bộ điều khiển tại phòng gửi mã quét và hỏi trạng thái được phép áp dụng. Cả hai cùng tham chiếu lượt thuê đang được máy chủ quản lý \cite{backend,firm}.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=10mm and 6mm]
+\node[side](w){Trình duyệt\\Biểu mẫu và chatbot};
+\node[side,right=of w](b){Máy chủ FastAPI\\Nghiệp vụ thuê};
+\node[side,right=of b](d){SQLite hoặc Firestore};
+\node[side,below=of b](c){ESP32-S3 tại phòng};
+\node[side,above=of b](g){Groq\\khi có cấu hình};
+\foreach \a/\z in {w/b,b/d,b/c,b/g}{\draw[<->,thick] (\a)--(\z);}
+\end{tikzpicture}
+\caption{Kiến trúc hệ thống và các thành phần trao đổi dữ liệu}\label{fig:arch}
+\end{figure}
+Giao diện web nhận phản hồi trực tiếp từ API. Một lệnh bật thiết bị trên web được chuyển thành trạng thái tại máy chủ, sau đó firmware đọc lại trạng thái thông qua giao diện dành cho bộ điều khiển. Quan hệ này là cơ sở để thiết kế phần tích hợp sau khi hoàn thiện mô hình phần cứng.
+
+
+Trước buổi học, trình duyệt gửi điều kiện tra cứu và nhận dữ liệu phòng. Nếu dùng chatbot, bộ xử lý hội thoại phải thu thập điều kiện trước khi gọi nghiệp vụ tìm phòng. Khi người dùng xác nhận, hệ thống lưu lượt thuê và cung cấp QR. Tại thời điểm này, sản phẩm của quy trình là một bản ghi nghiệp vụ cùng mã dùng để nhận phòng.
+
+Khi đến nơi, bộ điều khiển gửi mã quét về máy chủ. Sau xác thực, máy chủ trả quyền tương ứng với tiện ích đã thuê. Trong buổi học, giao diện remote gửi lựa chọn bật hoặc tắt. Bộ điều khiển lấy trạng thái và áp dụng lên ngõ ra. Chuỗi trao đổi xác định ba mốc cần quan sát trong chương tích hợp: khi API chấp nhận mã, khi trạng thái đổi ở máy chủ và khi thiết bị thực sự phản hồi. Mốc cuối cần minh chứng từ mô hình thật.
+\section{Mô hình lịch thuê và chi phí sử dụng}
+\subsection{Khoảng thời gian và điều kiện trùng lịch}
+Hệ thống xét một lượt thuê trên khoảng thời gian từ lúc bắt đầu đến lúc kết thúc. Gọi $s,e$ là hai mốc của yêu cầu mới và $s_i,e_i$ là hai mốc của lượt thuê đang giữ lịch trong cùng phòng. Điều kiện xung đột trong mã nguồn \cite{backend} tương ứng với công thức~\eqref{eq:overlap}.
+\begin{equation}\label{eq:overlap}
+(s_i < e)\ \land\ (e_i > s).
+\end{equation}
+Chẳng hạn, nếu một nhóm đã đặt phòng từ 09:00 đến 10:00 thì yêu cầu từ 09:30 đến 10:30 có xung đột. Yêu cầu bắt đầu đúng 10:00 có thể tiếp nối lượt trước, vì $e_i=s$. Hai so sánh chặt giúp cùng một quy tắc xử lý được cả trường hợp trùng một phần lẫn trường hợp một lượt nằm trọn trong lượt kia. Máy chủ áp dụng quy tắc cho các lượt đã xác nhận hoặc đã nhận phòng. Sức chứa và khả năng cung cấp đủ tiện ích là hai điều kiện bổ sung khi tìm phòng.
+
+Hàm \texttt{times} của giao diện ghép ngày với giờ bắt đầu theo độ lệch UTC+7, chuyển thành thời điểm tuyệt đối và cộng số phút thuê để tạo giờ kết thúc. Ví dụ, 14:00 tại Việt Nam tương ứng 07:00 UTC cùng ngày. Hai biểu diễn chỉ cùng một thời điểm. Nếu bỏ thông tin múi giờ khi gửi, một giá trị 14:00 có thể được hiểu thành một thời điểm khác. API nhận chuỗi ISO 8601 và chuẩn hóa về UTC trước khi áp dụng quy tắc lịch \cite{ui,backend}.
+
+Giờ khởi đầu và độ dài là hai điều kiện độc lập. Khi chính sách quy định bước 30 phút, các mốc như 09:00 và 09:30 đáp ứng điều kiện phút bắt đầu. Điều đó chưa bảo đảm mọi thời lượng đều hợp lệ. Chương trình còn kiểm tra số phút thuê phải nguyên và thuộc tập giá trị quản trị viên cho phép. Bước xác nhận đọc chính sách để xử lý cả trường hợp cấu hình đã đổi sau lúc màn hình tải.
+
+Bảng~\ref{tab:boundary} phân tích một phòng đã có lịch 09:00--10:00. Giả sử các đầu vào đã qua kiểm tra chính sách. Hai cột giữa là kết quả từng phép so sánh của công thức~\eqref{eq:overlap}. Nếu chỉ kiểm tra giờ bắt đầu của yêu cầu mới, thuật toán sẽ bỏ sót trường hợp yêu cầu mới bao trọn lượt cũ.
+\begin{table}[H]\centering\caption{Điều kiện giao lịch với một lượt thuê có sẵn}\label{tab:boundary}
+\begin{tabularx}{\linewidth}{@{}lccX@{}}\hline
+Khoảng yêu cầu & $s_i<e$ & $e_i>s$ & Ý nghĩa\\\hline
+08:00--09:00 & Sai & Đúng & Hai buổi nối tiếp tại 09:00.\\
+08:30--09:30 & Đúng & Đúng & Nửa giờ cuối đã có lịch.\\
+08:00--11:00 & Đúng & Đúng & Yêu cầu mới bao trọn lượt đã đặt.\\
+09:00--10:00 & Đúng & Đúng & Hai lượt trùng cả hai mốc.\\
+10:00--11:00 & Đúng & Sai & Có thể bắt đầu khi buổi trước kết thúc.\\\hline
+\end{tabularx}\end{table}
+Với nhiều lượt trong cùng phòng, chỉ cần tìm thấy một xung đột là đủ loại phòng. Khi người thuê hủy thành công, bản ghi vẫn cần cho lịch sử nhưng không tham gia phép thử của lần tra cứu tiếp theo.
+\subsection{Tiền phòng và phí tiện ích}
+Gọi $h$ là thời lượng thuê tính bằng giờ, $p$ là đơn giá giờ của phòng, $A$ là tập tiện ích đã chọn và $p_j$ là đơn giá giờ của tiện ích $j$. Chi phí lưu trong lượt thuê được tính theo công thức~\eqref{eq:cost}. Ký hiệu $R$ biểu diễn phép làm tròn về số nguyên bằng hàm \texttt{round} trong chương trình.
+\begin{equation}\label{eq:cost}
+ C=R(ph)+\sum_{j\in A}R(p_jh).
+\end{equation}
+Hệ thống làm tròn riêng tiền phòng và từng khoản tiện ích trước khi cộng. Khi người dùng bỏ qua tiện ích, tổng ở vế phải chỉ còn tiền phòng. Việc ghi cả đơn giá và thành tiền của từng tiện ích tại thời điểm đặt giúp giải thích tổng tiền cũ sau khi quản trị viên cập nhật giá.
+
+Giá niêm yết gắn với phòng hoặc một mục trong danh mục tiện ích. Báo giá gắn với đề xuất cụ thể vì cần biết cả thời lượng và tập tiện ích. Chi phí đã ghi gắn với định danh lượt thuê. Phân biệt ba giá trị này giải thích vì sao xem danh mục hôm nay có thể không khôi phục được số tiền của lượt đã đặt trước khi quản trị viên đổi giá.
+
+Với một giờ thuê và hai tiện ích giá giờ nguyên $p_1,p_2$, ba dòng chi phí lần lượt là $p$, $p_1$ và $p_2$. Nếu chỉ giữ tiện ích thứ nhất, tổng giảm đúng $p_2$. Với thời lượng thử tính theo phút, từng tích có thể có phần lẻ. Khi đó làm tròn một lần ở cuối có thể cho kết quả khác với cộng từng dòng sau làm tròn. Để người dùng đối chiếu được, giao diện cần lấy giá trị từng khoản từ kết quả đặt.
+
+Hàm xử lý tiện ích loại định danh lặp, kiểm tra liên kết với phòng và lấy đơn giá trong danh mục máy chủ. Nếu cùng một tiện ích xuất hiện hai lần trong yêu cầu thì khoản phí vẫn chỉ được tính một lần. Nếu tiện ích đã bị tắt, yêu cầu bị từ chối dù màn hình trước đó còn hiển thị tên tiện ích \cite{backend}.
+\section{Giao diện web, API và lưu trữ}
+Trình duyệt hiển thị biểu mẫu và gửi các yêu cầu HTTP. Máy chủ Python sử dụng FastAPI để ánh xạ từng đường dẫn đến hàm xử lý, đọc dữ liệu đầu vào và xác định người dùng qua phiên đăng nhập. Vì máy chủ xử lý cả yêu cầu từ biểu mẫu lẫn từ chatbot, hai giao diện áp dụng cùng điều kiện sức chứa, giá và lịch. Dữ liệu đăng nhập theo phiên được quản lý trong bộ nhớ của ứng dụng \cite{backend,ui}.
+
+Ứng dụng hỗ trợ SQLite để chạy cục bộ và Firestore khi có cấu hình kết nối. Trong SQLite, các bản ghi cùng loại được lưu trong bảng và liên kết với nhau qua định danh. Trong Firestore, các tài liệu được tổ chức theo tập hợp. Với cả hai cách lưu trữ, xử lý giao dịch là cần thiết ở thời điểm tạo lượt thuê: việc đọc lịch và ghi kết quả phải xét cả các thao tác đặt phòng diễn ra đồng thời.
+\subsection{Hai bài toán nhất quán khi có nhiều yêu cầu}
+Hai nhóm tranh cùng phòng là hai ý định độc lập. Sau khi một lượt được ghi, yêu cầu còn lại phải xét với lịch mới. Trong khi đó, khi nhận lại yêu cầu có cùng khóa đã ghi, máy chủ có thể trả bản ghi hiện có. Nếu cứ báo trùng lịch trong trường hợp thứ hai thì người gửi khó biết lần gửi trước đã thành công. Phép thử xung đột và phép tra khóa vì thế trả lời hai câu hỏi khác nhau.
+
+Ranh giới giao dịch bao gồm những thay đổi cần đi cùng nhau. Hủy trên Firestore liên quan tới trạng thái lượt thuê, trạng thái QR đã cấp, sự kiện hủy và nhật ký thao tác. Nếu lịch sử báo đã hủy nhưng thông tin QR chưa được cập nhật, người vận hành phải giải thích hai dữ kiện khác nhau. Hàm hủy thực hiện các cập nhật trong cùng giao dịch.
+\subsection{Phiên đăng nhập và dữ liệu nghiệp vụ}
+Sau đăng nhập, máy chủ tạo token và giữ ánh xạ từ token đến định danh, tên và vai trò trong bộ nhớ. Trình duyệt lưu token để có thể khôi phục màn hình khi tải lại trang. Máy chủ tra phiên với mỗi yêu cầu cần xác thực. Khởi động lại tiến trình có thể buộc người dùng đăng nhập lại. Lượt thuê trong cơ sở dữ liệu có vòng đời riêng. Khi đăng nhập lại đúng tài khoản, máy chủ tra lịch sử bằng mã người dùng gắn với lượt thuê.
+\section{Chatbot hội thoại nhiều lượt}
+Một thông điệp có thể chứa một yêu cầu hoàn chỉnh, một giá trị bổ sung hoặc lời xác nhận đề xuất trước đó. Bộ xử lý vì thế kết hợp thông điệp hiện tại với trạng thái hội thoại, gồm những trường đã biết về thời gian, số người, phòng và tiện ích. Khi người dùng thay đổi dữ kiện, nội dung đề xuất cũng phải thay đổi trước khi xác nhận.
+
+Chương trình kết hợp quy tắc nhận dạng cục bộ với dịch vụ Groq khi có cấu hình. Các quy tắc xử lý những dạng ngày, giờ, số người và câu hỏi quen thuộc. Dịch vụ ngôn ngữ hỗ trợ trích trường từ cách diễn đạt tự nhiên. Lịch trống, giá và kết quả đặt vẫn do hàm nghiệp vụ xác định từ dữ liệu hệ thống \cite{backend}.
+
+Cùng một từ chỉ thiết bị có thể đóng vai trò khác nhau tùy vị trí trong hội thoại. Khi người dùng đang tìm phòng, từ quạt có thể thể hiện điều kiện về tiện ích. Khi chatbot vừa liệt kê các tiện ích có thể thuê, cùng câu trả lời đó hoàn tất một bước lựa chọn. Một lời xác nhận ngắn cũng chỉ có nghĩa khi phiên đã có đề xuất chờ xác nhận. Vì vậy, tin nhắn và trạng thái phiên là hai đầu vào của cùng một lần xử lý.
+
+Một bộ phân tích có thể nhận ra đúng số người nhưng vẫn thiếu ngày sử dụng. Một câu đủ dữ kiện vẫn có thể dẫn tới tập phòng rỗng. Một phòng hợp lệ tại bước đề xuất vẫn có thể bị đặt trong lúc chờ xác nhận. Việc đánh giá hội thoại vì thế cần xét nhiều đầu ra: dữ kiện hiểu được, câu hỏi bổ sung, lựa chọn từ cơ sở dữ liệu và kết quả giao dịch. Đây là cơ sở thiết kế các ca kiểm thử hội thoại ở giai đoạn sau.
+Hình~\ref{fig:channels} đặt hai cách nhập cạnh nhau. Ví dụ, nhu cầu bốn người vào ngày mai được ghi nhận trong phiên chat trước khi người thuê bổ sung giờ bắt đầu. Trên biểu mẫu, người dùng có thể cung cấp các trường ấy trong một lần gửi. Tại máy chủ, đề xuất từ cả hai đường đều cần có khoảng thời gian cụ thể trước khi kiểm tra lịch. Khi người dùng sửa thời lượng sau bước báo giá, chương trình phải xét lại cả giờ kết thúc và số tiền.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=9mm and 12mm]
+\node[side](w){Biểu mẫu\\ngày, giờ, số người};
+\node[side,below=of w](c){Tin nhắn và ngữ cảnh phiên};
+\node[side,right=of c](p){Trích trường, hỏi bổ sung};
+\node[side,right=of w](a){Điều kiện tra cứu};
+\node[side,right=of a](t){Tra phòng, lập đề xuất};
+\node[side,below=of t](r){Xác nhận và kiểm tra lại lịch};
+\draw[edge](w)--(a);\draw[edge](c)--(p);\draw[edge](p)--(a);
+\draw[edge](a)--(t);\draw[edge](t)--(r);
+\end{tikzpicture}
+\caption{Hai đường nhập nhu cầu thuê và điểm hội tụ tại máy chủ}\label{fig:channels}
+\end{figure}
+\section{Xác thực người dùng và mã QR}
+Ứng dụng phân biệt quyền của người thuê, quản trị viên và bộ điều khiển phòng. Phiên người dùng xác định tài khoản đang thao tác. QR mang định danh lượt thuê và thời hạn, kèm mã xác thực HMAC để máy chủ kiểm tra nội dung khi nhận lại. Máy chủ tiếp tục tra cứu phòng, trạng thái và thời gian của lượt thuê. Việc đọc thành công hình QR mới cung cấp dữ liệu đầu vào cho bước kiểm tra này.
+
+Token phiên cho biết tài khoản đang thao tác trên website. Mã QR liên kết nội dung mã với lượt thuê có thời hạn. Khóa thiết bị phục vụ giao diện dành cho bộ điều khiển phòng. Khi mã được gửi từ thiết bị, máy chủ kiểm tra nguồn gửi, nội dung mã và phòng liên quan. Các bước này dùng những thông tin khác nhau vì mỗi bước trả lời một câu hỏi riêng.
+
+Cửa sổ nhận phòng và khoảng dùng remote cũng có mục đích khác nhau. Quét mã có thể diễn ra trước giờ bắt đầu trong giới hạn cho phép. Với remote của người thuê, máy chủ còn yêu cầu thời điểm hiện tại thuộc khoảng thuê và tài khoản là chủ lượt đã nhận phòng. Do đó, trạng thái đã nhận phòng một mình chưa đủ để cấp quyền điều khiển tại mọi thời điểm.
+
+\section{Bộ điều khiển ESP32-S3 và quá trình đọc mã QR}
+\subsection{Vai trò của bộ điều khiển tại phòng}
+ESP32-S3 là vi điều khiển tích hợp Wi-Fi của Espressif \cite{espspec}. Trong đề tài, kết nối mạng phục vụ xác thực QR và đồng bộ trạng thái. Các ngoại vi đảm nhiệm việc thu ảnh, đọc tín hiệu và phản hồi ngay tại phòng. Sketch của dự án có cấu hình cho camera OV3660 và kiểm tra mã nhận dạng cảm biến khi khởi tạo. Hình~\ref{fig:s3photo} minh họa linh kiện thuộc dòng ESP32-S3. Cấu hình camera và chức năng mô tả trong chương được đối chiếu với firmware của dự án \cite{sketchroom}.
+\begin{figure}[H]\centering
+\includegraphics[height=5.2cm]{figs/esp32-s3.jpg}
+\caption[Ảnh minh họa ESP32-S3]{Ảnh tham khảo ESP32-S3. Tác giả VectorVoyager, \href{https://creativecommons.org/licenses/by-sa/4.0/}{CC BY-SA 4.0} \cite{espimage}.}\label{fig:s3photo}
+\end{figure}
+Một lần nhận phòng gồm hai công việc có đặc điểm thời gian khác nhau. Camera cung cấp khung hình liên tiếp để tìm mã trong vùng quan sát. Việc xác thực lại phụ thuộc vào đường truyền và phản hồi của máy chủ. Nếu vòng xử lý ảnh phải chờ phản hồi mạng sau mỗi mã, quá trình thu ảnh sẽ bị ràng buộc bởi thời gian đáp ứng của mạng. Firmware chuyển nội dung đã giải mã qua hàng đợi để tác vụ mạng xử lý riêng. Phòng đang chọn cũng được gắn với yêu cầu để máy chủ đối chiếu vị trí sử dụng.
+
+Nút chọn phòng cho phép cùng một bộ điều khiển chuyển giữa các phòng trong danh sách do máy chủ cung cấp. Khi người dùng đưa mã của phòng A tới thiết bị đang chọn phòng B, hai định danh phòng phải được đối chiếu trước khi cấp quyền. Điều kiện này giải thích vì sao chương trình cần hiển thị tên phòng đang chọn: người dùng có căn cứ phân biệt lỗi chọn phòng với lỗi camera chưa đọc được mã.
+\subsection{Từ ảnh thang xám đến quyết định nhận phòng}
+Camera tạo khung hình thang xám. Theo cấu hình trong sketch, khi có bộ nhớ PSRAM, chương trình chọn VGA, tương ứng $640\times480$ điểm ảnh. Nhánh dùng RAM trong chọn QVGA, tương ứng $320\times240$. Kích thước vùng xử lý được giới hạn theo ảnh đầu vào. Với một byte cho mỗi điểm ảnh, riêng dữ liệu điểm ảnh của một khung VGA cần 307\,200 byte, gấp bốn lần một khung QVGA. Phép tính này giải thích vì sao chọn độ phân giải phải xét bộ nhớ khả dụng, kể cả phần bộ nhớ còn dành cho bộ giải mã và tác vụ mạng.
+
+Thư viện quirc nhận vùng ảnh, tìm vị trí mã và giải mã nội dung \cite{quircsrc}. Nhận ra vùng có dạng QR và giải được chuỗi dữ liệu là hai bước riêng. Nếu không thu được chuỗi, thiết bị cần xét khung hình khác. Nếu đã lấy được chuỗi, máy chủ vẫn phải kiểm tra chữ ký, thời hạn, lượt thuê và phòng đang chọn. Ví dụ, ảnh của mã đã hủy có thể đủ rõ để đọc hoàn toàn, nhưng trạng thái lượt thuê khiến máy chủ từ chối nhận phòng. Hình~\ref{fig:camerapipe} mô tả ranh giới giữa xử lý ảnh tại phòng và quyết định nghiệp vụ.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=9mm and 9mm]
+\node[side](a){OV3660\\Khung ảnh xám};
+\node[side,right=of a](b){ESP32-S3\\Tìm và giải mã};
+\node[side,right=of b](c){Hàng đợi\\Mã và phòng chọn};
+\node[side,below=of c](d){Máy chủ\\Xác thực lượt thuê};
+\node[side,left=of d](e){Bộ điều khiển\\Nhận quyền và thời hạn};
+\node[side,left=of e](f){LCD\\Báo kết quả};
+\foreach \x/\y in {a/b,b/c,c/d,d/e,e/f}{\draw[edge](\x)--(\y);}
+\end{tikzpicture}
+\caption{Đường đi của dữ liệu từ camera đến phản hồi nhận phòng}\label{fig:camerapipe}
+\end{figure}
+
+\section{Cảm biến hiện diện, hiển thị và điều khiển thiết bị}
+\subsection{Từ tín hiệu PIR đến trạng thái hiện diện}
+Cảm biến hồng ngoại thụ động (PIR) cung cấp tín hiệu chuyển động cho bộ điều khiển. Hình~\ref{fig:pirphoto} là ảnh mặt mạch của một mô-đun PIR tham khảo. Đối với thuật toán trong dự án, thông tin trực tiếp nhận được là mức logic trên chân vào. Tín hiệu đó không mang mã người dùng, số người trong phòng hay định danh lượt thuê. Sự phân biệt này đặc biệt quan trọng khi một nhóm sinh viên ngồi yên: tại thời điểm không có kích hoạt mới, chương trình vẫn cần quy tắc để diễn giải trạng thái phòng.
+\begin{figure}[H]\centering
+\includegraphics[height=5.3cm]{figs/pir-module.png}
+\caption[Mô-đun cảm biến PIR tham khảo]{Mặt mạch của mô-đun PIR HW-416A, minh họa loại cảm biến. Ảnh Luiz Augusto Souza de Mesquita, CC0 \cite{pirimage}.}\label{fig:pirphoto}
+\end{figure}
+Trong \texttt{qr\_presence.h}, chân đọc mặc định là GPIO 21 và mức kích hoạt là HIGH. Khi phát hiện chuyển động, firmware ghi lại thời điểm gần nhất. Sau đó trạng thái hiện diện tiếp tục được giữ cho tới khi khoảng thời gian kể từ lần kích hoạt cuối đạt ngưỡng 600\,000 mili giây, tức 10 phút. Một kích hoạt mới cập nhật lại mốc này. Giá trị 10 phút là tham số của thuật toán. Độ chính xác phát hiện người của mô hình cần đo riêng \cite{sketchroom,firm}.
+
+Ví dụ, nếu lần kích hoạt sau cùng ở phút thứ ba của buổi học và không xuất hiện tín hiệu mới, mốc kết thúc giữ trạng thái tính từ phút thứ ba. Nếu có kích hoạt ở phút thứ mười hai, mốc này lại được dời. Firmware gửi thông tin khi trạng thái đổi và gửi định kỳ khi ổn định. Phía quản trị cần xem cả thời điểm nhận bản tin gần nhất: một bản tin cũ ghi có hiện diện và một cảm biến đang tiếp tục báo có hiện diện là hai tình huống vận hành khác nhau.
+\subsection{LCD, nút bấm và các ngõ ra của bộ điều khiển}
+LCD giao tiếp với ESP32-S3 qua bus I$^2$C, gồm đường dữ liệu SDA và đường xung SCL. Firmware đặt mặc định SDA ở GPIO 38, SCL ở GPIO 39 và địa chỉ khởi đầu là \texttt{0x27}. Chương trình giao tiếp với mạch mở rộng chân để chuyển lệnh hoặc ký tự đến LCD. Với người sử dụng, màn hình là điểm phản hồi ngay tại phòng sau thao tác chọn phòng hoặc quét mã. Buzzer bổ sung tín hiệu âm thanh lúc hết thời gian thuê. Những chức năng này giúp người dùng biết thiết bị đã tiếp nhận thao tác ngay cả khi không nhìn vào trình duyệt \cite{sketchroom}.
+
+Bảng~\ref{tab:c2io} trình bày quan hệ giữa tín hiệu trong firmware và ý nghĩa trên phần mềm. Các số chân là cấu hình trong mã nguồn dùng để đối chiếu khi tích hợp. Việc xác nhận phiên bản bo, linh kiện đã lắp và ảnh mô hình thuộc chương phần cứng thực tế.
+\begin{table}[H]\centering\caption{Ánh xạ ngoại vi theo firmware ESP32-S3}\label{tab:c2io}
+\begin{tabularx}{\linewidth}{@{}p{3.0cm}p{2.6cm}X@{}}\hline
+Ngoại vi & GPIO mặc định & Vai trò trong phiên thuê\\\hline
+Nút chọn phòng & 40 & Chọn ngữ cảnh phòng trước khi gửi mã đã quét.\\
+PIR & 21 & Báo chuyển động để firmware suy ra hiện diện.\\
+LCD I$^2$C & 38, 39 & Hiển thị thông tin phòng và kết quả xử lý.\\
+LED & 41 & Minh họa ngõ ra cho tiện ích đèn.\\
+Relay K1 & 42 & Điều khiển ngõ ra tương ứng với quạt.\\
+Relay K2 & 47 & Đại diện ngõ ra cho tiện ích loa trong mô hình.\\
+Ba nút cục bộ & 14, 1, 2 & Thao tác lần lượt với đèn, quạt, loa khi đủ điều kiện.\\
+Buzzer & 48 & Phát tín hiệu báo khi phiên hết giờ.\\\hline
+\end{tabularx}\end{table}
+Phần mềm gửi các giá trị bật hoặc tắt theo nghĩa nghiệp vụ. Tầng điều khiển ngõ ra chuyển giá trị đó thành mức điện phù hợp với cấu hình. Chẳng hạn, relay trong cấu hình mặc định kích ở mức thấp, còn LED bật ở mức cao. Nếu dùng trực tiếp cùng một mức logic cho mọi ngõ ra, hai thiết bị có thể phản ứng khác nhau với cùng lệnh bật. Việc giữ ánh xạ trong firmware cho phép website dùng tên tiện ích nhất quán mà không phụ thuộc vào cực tính từng ngõ ra.
+
+\section{Đồng bộ giữa website và thiết bị tại phòng}
+\subsection{Quyền điều khiển và trạng thái yêu cầu}
+Một lượt thuê có quạt làm phát sinh quyền dùng quạt. Khi người thuê muốn bật quạt, máy chủ còn kiểm tra chủ lượt đặt, thời gian hiện tại và trạng thái đã nhận phòng. Sau đó, bộ điều khiển đọc trạng thái từ API. Hai giá trị trong phản hồi phục vụ hai câu hỏi khác nhau: mặt nạ quyền cho biết những tiện ích nào được phép, còn mặt nạ trạng thái cho biết những ngõ ra nào cần bật. Firmware chỉ áp dụng phần trạng thái phù hợp với quyền của phiên \cite{backend,firm}.
+
+Ví dụ, một người chỉ thuê quạt thì mặt nạ quyền có bit quạt. Nếu trạng thái quạt đang tắt, cả quy trình check-in vẫn có thể thành công mà ngõ ra quạt chưa bật. Khi người thuê nhấn bật, trạng thái mới được truyền ở lần đồng bộ kế tiếp. Vì vậy, thời điểm máy chủ chấp nhận QR, thời điểm website gửi lệnh và thời điểm tải vật lý thay đổi là ba mốc cần ghi riêng khi kiểm thử. Ảnh màn hình báo đặt thành công chỉ phản ánh bước đặt phòng.
+
+Chương trình trên ESP32-S3 có khoảng nghỉ 5 giây giữa các lượt hỏi trạng thái. Thời gian người dùng chờ còn phụ thuộc vị trí của thao tác trong chu kỳ, thời gian truyền và thời gian xử lý. Do đó không thể lấy hằng số 5 giây làm độ trễ đo được của mô hình. Backend cũng có đường giao tiếp MQTT nếu cấu hình broker. Khi mô tả firmware này, luồng xác thực QR và đọc trạng thái remote được đối chiếu theo các yêu cầu HTTP của thiết bị.
+\subsection{Mất kết nối và kết thúc phiên}
+Một lượt thuê có thời hạn ngay cả khi thiết bị tạm mất mạng. Sau khi nhận phòng thành công, firmware lưu quyền được cấp và thiết lập hạn cục bộ dựa trên số giây còn lại mà máy chủ trả về. Nếu liên tiếp không nhận được trạng thái hợp lệ và thời gian từ lần đồng bộ tốt gần nhất vượt 15 giây, lần xử lý lỗi tiếp theo có thể tắt các tải. Trong chế độ điều khiển bằng nút, người dùng vẫn bị giới hạn bởi tiện ích đã thuê. Khi kết nối trở lại, phản hồi hợp lệ từ máy chủ cho phép đồng bộ lại trạng thái \cite{firm,sketchroom}.
+
+Khi chạm hạn thuê, firmware có cơ sở để tắt ngõ ra tại chỗ và báo kết thúc bằng buzzer. Ở phía máy chủ, tác vụ vòng đời xử lý trạng thái lượt thuê. Hai đồng hồ và hai đường xử lý này phục vụ hai mục đích: giới hạn thời gian sử dụng tại phòng và cập nhật lịch sử nghiệp vụ. Khi thử nghiệm, cần ghi thời điểm hết hạn theo dữ liệu máy chủ, thời điểm quan sát ngõ ra tắt cùng trạng thái kết nối. Với những mốc này mới có thể phân biệt lỗi quyết định quyền, lỗi đồng bộ và lỗi ở phần chấp hành.
+
+Chương~\ref{ch:web} tiếp tục từ kiến trúc trên để trình bày dữ liệu, giao diện và lưu đồ triển khai phần mềm. Đối với phần cứng, các tín hiệu, tham số và điều kiện chuyển trạng thái đã nêu là căn cứ xây dựng phép thử trên đúng bộ thiết bị được lắp.

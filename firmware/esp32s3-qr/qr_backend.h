@@ -17,7 +17,7 @@
 #define QR_DEVICE_KEY "Goldenpig23119098_0909333999888"
 #endif
 #ifndef QR_ROOM_SELECT_BUTTON_PIN
-#define QR_ROOM_SELECT_BUTTON_PIN 40
+#define QR_ROOM_SELECT_BUTTON_PIN 14
 #endif
 
 static QueueHandle_t qrBackendQueue = nullptr;
@@ -186,6 +186,7 @@ static void pollQrRoomSelector() {
 }
 
 static uint8_t localPermissions = 0, localOutputs = 0;
+static uint8_t pendingButtons = 0;
 static bool fallbackActive = false;
 static uint32_t bookingDeadline = 0;
 static void clearQrAuthorization() {
@@ -212,6 +213,7 @@ static bool grantQrAuthorization(const char *token, int roomId, uint8_t permissi
   activeQrRoomId = roomId;
   localPermissions = permissions;
   localOutputs = 0;
+  pendingButtons = 0;
   fallbackActive = false;
   bookingDeadline = millis() + seconds * 1000UL;
   setQrEndCountdown(seconds);
@@ -240,13 +242,14 @@ static bool isActiveQr(const char *token, int roomId) {
   return active;
 }
 
-static void applyWebStateIfTokenMatches(const char *token, uint8_t controlMask, uint8_t stateMask) {
+static void applyWebStateIfTokenMatches(const char *token, uint8_t controlMask, uint8_t stateMask, uint8_t sent, uint8_t values) {
   xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
   if (strcmp(activeQrToken, token) == 0) {
     if ((int32_t)(millis() - bookingDeadline) < 0) {
       fallbackActive = false;
       localPermissions = controlMask;
-      localOutputs = stateMask & controlMask;
+      pendingButtons &= ~(sent & ~(values ^ localOutputs));
+      localOutputs = ((stateMask & ~pendingButtons) | (localOutputs & pendingButtons)) & controlMask;
       applyQrWebState(localOutputs);
     }
   }
@@ -258,6 +261,7 @@ static void stopQrOutputsIfTokenMatches(const char *token) {
   if (strcmp(activeQrToken, token) == 0 && !fallbackActive) {
     localOutputs = 0;
     applyQrWebState(0);
+    pendingButtons = 0;
     fallbackActive = true;
   }
   xSemaphoreGive(qrAuthMutex);
@@ -276,7 +280,6 @@ static void qrBackendTask(void *) {
       setQrLcdStatus("LOI WIFI", 6000);
       continue;
     }
-    clearQrAuthorization();
     setQrLcdStatus("DANG XAC THUC", 0);
 
     WiFiClientSecure tls;
@@ -314,7 +317,8 @@ static void qrBackendTask(void *) {
       Serial.printf("[CHECK-IN] QR hợp lệ; web được điều khiển mask=%u\n", permissions);
       if (!permissions) Serial.println("[CHECK-IN] Booking không có tiện ích điều khiển");
     } else {
-      setQrLcdStatus(code == 401 || code == 403 ? "LOI DEVICE KEY" : "QR KHONG HOP LE", 6000);
+      setQrLcdStatus(response.indexOf("Chưa tới giờ") >= 0 ? "CHUA TOI GIO" :
+                     code == 401 ? "LOI DEVICE KEY" : "QR KHONG HOP LE", 6000);
       if (code > 0) Serial.println("[CHECK-IN] QR bị từ chối hoặc yêu cầu thất bại");
       else Serial.printf("[BACKEND] Lỗi kết nối: %s\n", HTTPClient::errorToString(code).c_str());
     }
@@ -322,7 +326,7 @@ static void qrBackendTask(void *) {
 }
 
 // Lamp, fan, speaker. Active-low buttons to GND.
-static constexpr uint8_t backupButtonPins[] = {14, 1, 2};
+static constexpr uint8_t backupButtonPins[] = {40, 1, 2};
 
 static void beginBackupButtons() {
   for (uint8_t pin : backupButtonPins) pinMode(pin, INPUT_PULLUP);
@@ -351,7 +355,8 @@ static void pollBackupControls() {
       activeQrToken[0] = 0;
       localPermissions = localOutputs = 0;
       applyQrWebState(0);
-    } else if (fallbackActive && pressed) {
+    } else if (pressed) {
+      if (!fallbackActive) pendingButtons |= pressed & localPermissions;
       localOutputs ^= pressed & localPermissions;
       applyQrWebState(localOutputs);
     }
@@ -412,20 +417,26 @@ static void qrRoomStateTask(void *) {
     }
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-Device-Key", QR_DEVICE_KEY);
-    String body = String("{\"token\":\"") + token + "\"}";
+    xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+    uint8_t sent = strcmp(token, activeQrToken) == 0 ? pendingButtons : 0;
+    uint8_t values = localOutputs;
+    xSemaphoreGive(qrAuthMutex);
+    String body = String("{\"token\":\"") + token + "\",\"button_mask\":" + String(sent)
+                + ",\"button_state\":" + String(values) + "}";
     int code = http.POST(body);
     String response = http.getString();
     http.end();
     if (code == 200) {
       const uint8_t permissions = readMaskField(response, "control_mask");
       const uint8_t state = readMaskField(response, "state_mask");
-      applyWebStateIfTokenMatches(token, permissions, state);
+      applyWebStateIfTokenMatches(token, permissions, state, sent, values);
       lastGoodPoll = millis();
     } else if (code == 401 || code == 403 || code == 404 || code == 409) {
       xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
       if (strcmp(activeQrToken, token) == 0) {
         // Let the local alarm finish at the boundary even if the server expires first.
-        if ((int32_t)(bookingDeadline - millis()) > 2000) clearQrEndCountdown();
+        if (code == 409 && response.indexOf("hết giờ") >= 0) setQrEndCountdown(0);
+        else clearQrEndCountdown();
         activeQrToken[0] = 0;
         activeQrRoomId = 0;
         applyQrWebState(0);

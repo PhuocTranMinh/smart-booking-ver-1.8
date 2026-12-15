@@ -1,0 +1,92 @@
+
+\ProvidesPackage{hmcutethesis}
+\RequirePackage{graphicx}
+\RequirePackage{geometry}
+\RequirePackage{setspace}
+\RequirePackage{hyperref}
+\RequirePackage{tikz}
+\RequirePackage{tikzpagenodes}
+\usetikzlibrary{calc}
+% Layout settings
+\def\thesislayout{
+    \geometry{
+        % a4paper,
+        % left=30mm,
+        % right=20mm,
+        % top=30mm,
+        % bottom=25mm,
+                a4paper,
+        left=35mm,
+        right=25mm,
+        top=25mm,
+        bottom=30mm,
+    }
+}
+
+% Custom Commands
+\newcommand{\cthesis}[1]{\gdef\@thesis{#1}}
+\newcommand{\ctname}[1]{\gdef\@tname{#1}}
+\newcommand{\cstuname}[1]{\gdef\@stuname{#1}}
+\newcommand{\csSuperviseA}[1]{\gdef\@sSuperviseA{#1}}
+\newcommand{\cttime}[1]{\gdef\@ttime{#1}}
+\newcommand{\creport}[1]{\gdef\@report{#1}}
+\newcommand{\cnganh}[1]{\gdef\@nganh{#1}}
+
+% Cover Page
+\def\coverpage{
+    \begin{titlepage}
+        \begin{tikzpicture}[remember picture, overlay]
+        \draw[line width=1pt]
+            ($ (current page.north west) + (2.5cm,-2.0cm) $)
+            rectangle
+            ($ (current page.south east) + (-1.5cm,1.5cm) $);
+        \draw[line width=3pt]
+            ($ (current page.north west) + (2.7cm,-2.2cm) $)
+            rectangle
+            ($ (current page.south east) + (-1.7cm,1.7cm) $);
+    \end{tikzpicture}
+    \begin{center}
+        % \vspace*{1cm}
+        {\resizebox{1\linewidth}{!}{\Large TRƯỜNG ĐẠI HỌC CÔNG NGHỆ KỸ THUẬT TP. HỒ CHÍ MINH}} \\[0.15cm]
+        {\Large {KHOA ĐIỆN ĐIỆN TỬ}} \\[0.15cm]
+        {\Large {BỘ MÔN KỸ THUẬT ĐIỆN TỬ -- THÔNG TIN}} \\[1.5cm]
+        \centering
+        \includegraphics[width=40mm]{figs/hcmute.png}\\ [1cm]
+        {\Large \textbf{\@thesis}} \\[1.5cm]
+        {\fontsize{16pt}{24pt}\selectfont \textbf{\@tname}} \\[2.2cm]
+        {\Large {\@nganh}} \\[1.6cm]
+        {\Large \textbf{Sinh viên: \@stuname}} \\
+        {\Large \textbf{\quad \quad \quad MSSV: 23119098}} \\[1.8cm]
+        \fontsize{12pt}{12pt}\selectfont {{TP. Hồ Chí Minh -- \@ttime}}
+    \end{center}
+    \end{titlepage}
+}
+
+\def\subcoverpage{
+
+\begin{titlepage}
+    \begin{center}
+        % \vspace*{1cm}
+        {\resizebox{1\linewidth}{!}{\Large TRƯỜNG ĐẠI HỌC CÔNG NGHỆ KỸ THUẬT TP. HỒ CHÍ MINH}} \\[0.15cm]
+        {\Large {KHOA ĐIỆN ĐIỆN TỬ}} \\[0.15cm]
+        {\Large {BỘ MÔN KỸ THUẬT ĐIỆN TỬ -- THÔNG TIN}} \\[1.5cm]
+        \centering
+        \includegraphics[width=40mm]{figs/hcmute.png}\\ [1cm]
+        {\Large \textbf{\@thesis}} \\[1.5cm]
+        {\fontsize{16pt}{24pt}\selectfont \textbf{\@tname}} \\[2.5cm]
+        {\Large {\@nganh}} \\[1.5cm]
+        {\Large \textbf{Sinh viên: \@stuname}} \\
+        {\Large \textbf{\quad \quad \quad MSSV: 23119098}} \\[1cm]
+        {\Large \textbf{GVHD: \@sSuperviseA}} \\[0.6cm]
+        % \fontsize{13pt}{14pt}\selectfont {GVHD: {\@sSuperviseA}} \\[1.5cm]
+        \fontsize{12pt}{12pt}\selectfont {{TP. Hồ Chí Minh -- \@ttime}}
+    \end{center}
+    \end{titlepage}
+}
+
+\newenvironment{abbreviation}{
+  \titlepage 
+  \begin{center}
+    \fontsize{18}{1}\selectfont \bfseries Danh sách các từ viết tắt
+  \end{center}}
+ {\par\vfil\null\endtitlepage}

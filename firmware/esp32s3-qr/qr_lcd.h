@@ -162,17 +162,16 @@ static void setQrLcdStatus(const char *status, uint32_t holdMs = 6000) {
   if (!qrLcdMutex) return;
   xSemaphoreTake(qrLcdMutex, portMAX_DELAY);
   qrLcdWriteLineLocked(1, status);
-  qrLcdStatusSticky = holdMs == 0;
+  qrLcdStatusSticky = holdMs == 0 && strcmp(status, "CHO QUET QR") != 0;
   qrLcdStatusUntil = millis() + holdMs;
   xSemaphoreGive(qrLcdMutex);
 }
 
-static void pollQrLcdStatus() {
+static void pollQrLcdStatus(bool present) {
   if (!qrLcdMutex) return;
   xSemaphoreTake(qrLcdMutex, portMAX_DELAY);
   if (!qrLcdStatusSticky && (int32_t)(millis() - qrLcdStatusUntil) >= 0) {
-    qrLcdWriteLineLocked(1, "CHO QUET QR");
-    qrLcdStatusSticky = true;
+    qrLcdWriteLineLocked(1, present ? "DANG CO NGUOI" : "CHO QUET QR");
   }
   xSemaphoreGive(qrLcdMutex);
 }
@@ -215,5 +214,5 @@ static void pollQrEndBuzzer() {
   portEXIT_CRITICAL(&qrEndTimerMux);
 
   digitalWrite(QR_BUZZER_PIN, shouldBuzz ? QR_BUZZER_ON_LEVEL : (QR_BUZZER_ON_LEVEL == HIGH ? LOW : HIGH));
-  (void)alarmStartedNow; // The buzzer signals the end time; LCD remains focused on room/QR status.
+  if (alarmStartedNow) Serial.println("[BUZZER] HET GIO - GPIO48"); // The buzzer signals the end time; LCD remains focused on room/QR status.
 }

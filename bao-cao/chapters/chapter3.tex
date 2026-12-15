@@ -1,0 +1,278 @@
+\chapter{THIẾT KẾ VÀ TRIỂN KHAI WEBSITE, CHATBOT}\label{ch:web}
+\section{Yêu cầu chức năng và tác nhân}
+Quy trình bắt đầu khi người thuê cung cấp thời gian, số người và tiện ích. Đầu ra của bước tìm kiếm là tập phòng có thể lựa chọn. Chỉ sau khi máy chủ ghi thành công, người thuê mới có định danh lượt thuê và mã QR. Bảng~\ref{tab:actors} phân định trách nhiệm ở ba điểm tiếp xúc của hệ thống \cite{ui,backend}.
+\begin{table}[H]\centering\caption{Tác nhân, dữ liệu trao đổi và kết quả}\label{tab:actors}
+\begin{tabularx}{\linewidth}{@{}p{2.5cm}XX@{}}\hline
+Tác nhân & Yêu cầu điển hình & Kết quả nhận được\\\hline
+Người thuê & Tìm phòng, đặt hoặc hủy, xem lịch sử & Phòng phù hợp, báo giá, lượt thuê và mã nhận phòng\\
+Quản trị viên & Sửa sức chứa, giá, tiện ích hoặc quyền bật thiết bị & Danh mục cập nhật, thông tin phòng và nhật ký\\
+Bộ điều khiển & Gửi mã quét và yêu cầu đồng bộ & Kết quả xác thực, quyền và trạng thái ngõ ra\\\hline
+\end{tabularx}\end{table}
+\subsection{Đặc tả ca sử dụng đặt phòng}
+Điều kiện đầu của ca sử dụng là người dùng có phiên đăng nhập, chọn được khoảng thời gian và cung cấp quy mô nhóm. Tại bước tìm, phần mềm trả về danh sách để người dùng cân nhắc. Tại bước chọn, người dùng xác định một phòng và tập tiện ích. Khi xác nhận, kết quả thành công phải chứa định danh lượt thuê để người dùng tra lại được bản ghi. Hủy thao tác ở cửa sổ chọn tiện ích chỉ đóng cửa sổ. Hủy một lượt đã xác nhận là một yêu cầu khác gửi tới máy chủ, có điều kiện về chủ sở hữu và trạng thái.
+
+Có ba điểm người dùng có thể cần điều chỉnh yêu cầu. Nếu ngày giờ không phù hợp chính sách, người dùng sửa mốc hoặc thời lượng trước khi xét đến từng phòng. Nếu không có phòng đủ chỗ, sửa giờ đơn thuần chưa chắc giúp ích vì sức chứa là thuộc tính danh mục. Nếu phòng hết lịch giữa hai lần thao tác, tra lại danh sách cho cùng điều kiện có thể tìm được phòng khác. Việc trả đúng loại phản hồi giúp người dùng xác định trường nào cần thay đổi.
+\subsection{Tiêu chí đọc kết quả trên giao diện}
+Một thẻ phòng còn trống là kết quả tra cứu tại thời điểm gửi yêu cầu. Một thông báo đặt thành công phải có phản hồi của máy chủ. Một hình QR có thể mở lại từ lịch sử nhưng quyền nhận phòng phụ thuộc trạng thái hiện hành khi quét. Ba đối tượng này xuất hiện trên cùng website và tương ứng với ba thời điểm nghiệp vụ khác nhau. Khi kiểm tra một lỗi giao diện, cần ghi nhận người dùng đang ở bước nào trước khi đối chiếu với bản ghi dữ liệu.
+\section{Thành phần phần mềm và đường đi của yêu cầu}
+Giao diện được mô tả trong \texttt{static/index.html}. Phần JavaScript trong \texttt{static/app.js} đọc dữ liệu nhập, gọi API và cập nhật nội dung đang hiển thị. Với biểu mẫu, các trường thời gian và số người đã có cấu trúc. Với chatbot, JavaScript gửi thông điệp cùng định danh phiên đến đường dẫn \texttt{/api/chat}. Hàm xử lý hội thoại xây dựng dữ liệu đặt phòng có cùng cấu trúc với dữ liệu từ biểu mẫu. Cả hai đường đi hội tụ tại hàm \texttt{create\_booking} trong \texttt{app.py}.
+
+Sau khi đăng nhập, quyền thao tác được kiểm tra tại máy chủ. Một trang quản trị có thể tập hợp nhiều loại dữ liệu trên cùng màn hình, nhưng mỗi yêu cầu cập nhật phòng, thiết bị hoặc chính sách vẫn đi qua hàm xử lý tương ứng. Cách tổ chức này cho phép thay đổi giao diện mà vẫn sử dụng chung quy tắc nghiệp vụ.
+\subsection{Đăng ký, đăng nhập và khôi phục phiên}
+Biểu mẫu đăng ký kiểm tra độ dài họ tên, tập ký tự của tên tài khoản và độ dài mật khẩu trước khi gửi. Tài khoản được tạo qua API đăng ký. Sau khi nhận phản hồi đăng nhập hoặc đăng ký thành công, trình duyệt giữ token và thông tin người dùng rồi chọn giao diện theo vai trò. Khi tải lại trang, hàm khôi phục phiên gọi API lấy thông tin người dùng hiện hành. Nếu xác thực thất bại, trình duyệt bỏ token lưu cũ để người dùng có thể đăng nhập lại \cite{ui}.
+
+Hàm gửi yêu cầu dùng chung bổ sung tiêu đề xác thực khi đã có token và đọc nội dung lỗi từ API nếu phản hồi không thành công. Điều đó cho phép cùng một nguyên nhân nghiệp vụ xuất hiện ở nhiều điểm nhập. Ví dụ, biểu mẫu có thể hiển thị lỗi bằng thông báo ngắn, còn chatbot đưa lý do vào lịch sử tin nhắn. Phản hồi đều bắt nguồn từ máy chủ đã xử lý yêu cầu.
+\subsection{Các trao đổi chính giữa trình duyệt và API}
+Bảng~\ref{tab:webapi} chọn các trao đổi tạo nên một phiên đặt phòng. Dữ liệu danh mục có thể đọc nhiều lần trong khi thao tác ghi chỉ phát sinh khi người dùng xác nhận.
+\begin{table}[H]\centering\caption{Thông tin đi qua các giao diện của website}\label{tab:webapi}
+\begin{tabularx}{\linewidth}{@{}p{3.7cm}XX@{}}\hline
+Giao diện & Dữ liệu đầu vào & Cách sử dụng phản hồi\\\hline
+\texttt{/api/booking-policy} & Phiên đang dùng & Tạo các lựa chọn thời lượng và bước giờ.\\
+\texttt{/api/availability} & Hai mốc thời gian, số người, tiêu chí tiện ích nếu có & Hiển thị phòng còn lịch.\\
+\texttt{/api/bookings} & Phòng, thời gian, số người, tiện ích và khóa yêu cầu khi tạo & Hiển thị tổng tiền, QR hoặc lỗi.\\
+\texttt{/api/chat} & Tin nhắn và mã phiên hội thoại & Thêm lời đáp, mở QR nếu có lượt thuê đã tạo.\\\hline
+\end{tabularx}\end{table}
+\section{Thiết kế dữ liệu}
+Phòng là đối tượng được cho thuê. Một phòng có nhiều lượt thuê theo thời gian và có thể cung cấp nhiều tiện ích. Một người dùng có thể tạo nhiều lượt thuê. Tại thời điểm xác nhận, hệ thống lưu thời gian, số người, phòng, người đặt, các khoản phí và trạng thái. Bảng~\ref{tab:data} mô tả các nhóm dữ liệu cần lần theo để giải thích một giao dịch \cite{backend,guide}.
+\begin{table}[H]\centering\caption{Các nhóm dữ liệu phục vụ nghiệp vụ thuê phòng}\label{tab:data}
+\begin{tabularx}{\linewidth}{@{}p{3.4cm}X@{}}\hline
+Nhóm dữ liệu & Vai trò trong một lượt thuê\\\hline
+Người dùng và phòng & Xác định chủ lượt thuê, sức chứa phòng và đơn giá cơ sở.\\
+Tiện ích và liên kết phòng & Lưu danh mục, giá theo giờ và các tiện ích phòng có thể cung cấp.\\
+Lượt thuê & Liên kết người dùng với phòng và khoảng sử dụng, lưu chi phí cùng trạng thái hiện hành.\\
+Sự kiện, nhật ký & Ghi thời điểm, tác nhân hoặc nội dung thao tác để truy lại diễn biến.\\
+QR và khóa yêu cầu & Firestore lưu dấu băm token và trạng thái QR, đồng thời ánh xạ khóa chống gửi lặp đến lượt thuê. SQLite tra khóa trực tiếp trên bản ghi lượt thuê.\\\hline
+\end{tabularx}\end{table}
+Trạng thái hiện hành và lịch sử phục vụ hai truy vấn khác nhau. Danh sách phòng trống chỉ cần xét những lượt đang giữ lịch. Khi giải thích vì sao một lượt thuê đổi trạng thái, người quản lý cần chuỗi sự kiện. Chẳng hạn, trong nhánh SQLite của thao tác tạo mới, bản ghi chính mang trạng thái \texttt{CONFIRMED}, còn bảng sự kiện lưu cả bước tiếp nhận yêu cầu đã được người dùng xác nhận và bước xác lập lượt thuê.
+\subsection{Quan hệ giữa phòng, tiện ích và lượt thuê}
+Hai quan hệ phải được lưu riêng. Quan hệ giữa phòng và danh mục tiện ích cho biết phòng có thể cung cấp những gì. Quan hệ giữa lượt thuê và khoản phí cho biết người dùng thực sự chọn gì. Một phòng có quạt không có nghĩa mọi người thuê phòng đều trả phí quạt. Khi người dùng bỏ qua tiện ích, phòng vẫn được thuê theo đơn giá cơ sở. Ngược lại, nếu người dùng yêu cầu một tiện ích không được gán cho phòng, backend từ chối lựa chọn đó trước khi ghi lượt thuê.
+
+Trong SQLite, hàm tra tiện ích nối bảng danh mục với bảng liên kết theo mã phòng, chỉ nhận các mục đang được bật. Trong Firestore, hàm đọc tập định danh được liên kết và đối chiếu từng định danh với danh mục. Hai đường đọc trả cùng loại kết quả cho phần tính tiền: tên, định danh và đơn giá đáng tin cậy cho từng mục. Phần sau của hàm tạo lượt thuê vì thế có thể tính khoản phí từ danh sách này.
+Hình~\ref{fig:relations} tóm tắt các quan hệ phục vụ truy vấn này. Hình biểu diễn quan hệ logic dùng chung cho cả hai cách lưu trữ. Chi tiết khoản phí nằm trong dữ liệu của lượt thuê, vì giá trị lịch sử cần truy xuất cùng lượt đó.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=12mm and 12mm]
+\node[side](user){Người dùng};
+\node[side,right=of user](book){Lượt thuê};
+\node[side,right=of book](room){Phòng};
+\node[side,below=of book](event){Sự kiện lượt thuê};
+\node[side,below=of room](link){Liên kết phòng và tiện ích};
+\node[side,below=of link](amen){Danh mục tiện ích};
+\draw[edge](user)--node[above,font=\small]{1 : N}(book);
+\draw[edge](room)--node[above,font=\small]{1 : N}(book);
+\draw[edge](book)--node[left,font=\small]{1 : N}(event);
+\draw[edge](room)--node[right,font=\small]{1 : N}(link);
+\draw[edge](amen)--node[right,font=\small]{1 : N}(link);
+\end{tikzpicture}
+\caption{Quan hệ giữa dữ liệu danh mục, giao dịch và lịch sử}\label{fig:relations}
+\end{figure}
+Ký hiệu 1 : N cho biết một bản ghi phía đầu đường có thể liên hệ với nhiều bản ghi phía mũi tên. Chẳng hạn, một phòng xuất hiện trong nhiều lượt thuê ở các khung giờ khác nhau. Liên kết phòng và tiện ích là nơi giải quyết quan hệ nhiều chiều: một phòng có nhiều loại tiện ích và cùng một loại tiện ích có thể được gán cho nhiều phòng.
+\subsection{Truy vết một thay đổi}
+Muốn trả lời ai đã đặt phòng, có thể bắt đầu từ định danh lượt thuê và trường người dùng. Muốn trả lời tại sao phòng không xuất hiện khi tìm, phải đối chiếu sức chứa, khoảng thời gian và trạng thái giữ lịch. Muốn giải thích số tiền, phải tra đúng các khoản lưu trong lượt thuê. Ba câu hỏi dùng ba phép đọc khác nhau dù cùng xuất phát từ một phòng.
+
+Ví dụ khi hủy, trạng thái chính cho biết kết quả hiện tại, sự kiện kèm thời điểm ghi lại bước chuyển và nhật ký cho biết tác nhân. Trên Firestore, bản ghi QR còn mang trạng thái thu hồi. Việc giữ lịch sử sau khi hủy giúp đối chiếu phản hồi mà người dùng từng nhìn thấy với trạng thái sau cùng. Nếu chỉ xóa bản ghi khỏi danh sách, người quản trị sẽ mất điểm bắt đầu cho việc đối chiếu đó.
+\section{Tra cứu phòng trên website}
+Trên biểu mẫu, người dùng chọn ngày, giờ, thời lượng và số người để tìm phòng. API còn hỗ trợ bộ lọc tiện ích cho các yêu cầu có tiêu chí này. Máy chủ đọc hai mốc thời gian, kiểm tra thứ tự, giới hạn thời điểm bắt đầu và chính sách thời lượng trước khi gọi hàm \texttt{free\_rooms}. Hình~\ref{fig:tim} mô tả việc xét một phòng. Thuật toán lặp lại các bước này cho các phòng còn lại và trả danh sách theo đơn giá tăng dần. Tập kết quả có thể rỗng.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 14mm]
+\node[flowstep](n0){Xét phòng trong danh mục};
+\node[decision,below=of n0](n1){Đủ sức chứa?};
+\draw[edge](n0)--(n1);
+\node[side,right=of n1](s1){Loại phòng};
+\draw[edge](n1)--node[above,font=\small]{Không}(s1);
+\node[decision,below=of n1](n2){Có đủ tiện ích yêu cầu?};
+\draw[edge](n1)--node[left,font=\small]{Có}(n2);
+\node[side,right=of n2](s2){Loại phòng};
+\draw[edge](n2)--node[above,font=\small]{Không}(s2);
+\node[decision,below=of n2](n3){Lịch bị trùng?};
+\draw[edge](n2)--node[left,font=\small]{Có}(n3);
+\node[side,right=of n3](s3){Loại phòng};
+\draw[edge](n3)--node[above,font=\small]{Có}(s3);
+\node[flowstep,below=of n3](n4){Đưa phòng vào danh sách kết quả};
+\draw[edge](n3)--node[left,font=\small]{Không}(n4);
+\end{tikzpicture}
+\caption{Thuật toán lọc trên từng phòng trong một yêu cầu tra cứu hợp lệ}\label{fig:tim}
+\end{figure}
+So sánh tiện ích dùng quan hệ tập con: nếu người dùng yêu cầu cả đèn và quạt thì phòng chỉ có đèn bị loại ngay cả khi đủ chỗ. Một lịch trùng ở phòng khác không ảnh hưởng kết quả. Phép thử thời gian sử dụng công thức~\eqref{eq:overlap}. Khi người dùng đã có lượt thuê được xác nhận, giao diện hỗ trợ xem lại thông tin và mở mã QR từ danh sách đặt phòng \cite{ui}.
+\begin{figure}[H]\centering\fbox{\parbox[c][2.4cm][c]{.85\linewidth}{\centering TODO: Chèn ảnh giao diện thật sau khi lọc phòng, thể hiện điều kiện tìm và danh sách kết quả.}}
+\caption{Giao diện tra cứu phòng theo nhu cầu thuê (vị trí chèn ảnh)}\label{fig:webshot}\end{figure}
+Hình~\ref{fig:webshot} dành cho ảnh giao diện để đối chiếu các điều kiện mà người dùng đã nhập với những phòng xuất hiện trên màn hình.
+\subsection{Từ danh sách phòng đến cửa sổ chọn tiện ích}
+Trong đường đi thực tế của \texttt{loadRooms}, trình duyệt đọc danh mục phòng, cập nhật lịch sử rồi kiểm tra người dùng đã chọn thời lượng hay chưa. Khi đủ trường, giao diện gửi hai mốc thời gian và số người cho API tra cứu. Mỗi phòng được biểu diễn bằng tên, sức chứa, ảnh minh họa và đơn giá theo giờ. Nếu danh sách rỗng, màn hình hiển thị thông báo thay cho các thẻ. Tên và ảnh phòng là dữ liệu trình bày, còn khóa sử dụng cho bước đặt là định danh phòng.
+
+Khi chọn một thẻ, hàm \texttt{book} lấy giao của danh mục tiện ích đang có với các mã tiện ích gắn cho phòng. Cửa sổ hiển thị đơn giá giờ và tiền theo thời lượng của lượt này. Mỗi lần đánh dấu hoặc bỏ chọn, giao diện tính lại tổng dự kiến. Có hai đường hoàn tất: xác nhận danh sách đã chọn hoặc đặt phòng với danh sách rỗng. Cả hai gọi cùng hàm gửi yêu cầu. Việc tách bước này cho phép người dùng thấy rõ khoản nào phát sinh do lựa chọn của mình.
+
+Giao diện tính trước bằng JavaScript để phản hồi ngay khi chọn. Sau khi máy chủ trả thành công, thông báo dùng tổng chi phí trong phản hồi. Có một chi tiết cần lưu ý khi đối chiếu: hàm làm tròn ở giao diện và hàm làm tròn trong Python có quy ước khác nhau tại một số giá trị đúng nửa đơn vị. Với khoảng thuê thử tính theo phút, việc đối chiếu nên dựa vào tiền phòng và từng khoản đã ghi trong lượt thuê. Đây là một trường hợp biên của bản triển khai hiện tại.
+\section{Ghi nhận lượt thuê và xử lý xung đột}
+Khi người dùng xác nhận, máy chủ chuẩn hóa mốc thời gian về UTC, kiểm tra chính sách thuê và lấy danh sách tiện ích của phòng. Từ các đơn giá tương ứng, chương trình tính chi phí theo công thức~\eqref{eq:cost}. Hình~\ref{fig:dat} trình bày các quyết định chính. Nhánh trả lượt thuê cũ áp dụng khi yêu cầu có khóa chống gửi lặp và khóa đó đã được ghi.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 14mm]
+\node[flowstep](n0){Chuẩn hóa thời gian và kiểm tra yêu cầu};
+\node[decision,below=of n0](n1){Yêu cầu hợp lệ?};
+\draw[edge](n0)--(n1);
+\node[side,right=of n1](s1){Trả lỗi đầu vào};
+\draw[edge](n1)--node[above,font=\small]{Không}(s1);
+\node[decision,below=of n1](n2){Đã ghi cùng khóa?};
+\draw[edge](n1)--node[left,font=\small]{Có}(n2);
+\node[side,right=of n2](s2){Trả lượt thuê đã ghi};
+\draw[edge](n2)--node[above,font=\small]{Có}(s2);
+\node[decision,below=of n2](n3){Phòng tồn tại và đủ chỗ?};
+\draw[edge](n2)--node[left,font=\small]{Không}(n3);
+\node[side,right=of n3](s3){Trả lỗi phòng};
+\draw[edge](n3)--node[above,font=\small]{Không}(s3);
+\node[decision,below=of n3](n4){Lịch bị trùng?};
+\draw[edge](n3)--node[left,font=\small]{Có}(n4);
+\node[side,right=of n4](s4){Báo xung đột};
+\draw[edge](n4)--node[above,font=\small]{Có}(s4);
+\node[flowstep,below=of n4](n5){Tính tiền, ghi lượt thuê và sự kiện trong giao dịch};
+\draw[edge](n4)--node[left,font=\small]{Không}(n5);
+\node[flowstep,below=of n5](n6){Trả thông tin lượt thuê và QR};
+\draw[edge](n5)--(n6);
+\end{tikzpicture}
+\caption{Các quyết định chính khi ghi nhận lượt thuê}\label{fig:dat}
+\end{figure}
+Trong SQLite, chương trình mở giao dịch bằng \texttt{BEGIN IMMEDIATE}. Sau khi kiểm tra khóa yêu cầu, sức chứa và lịch, hàm ghi lượt thuê, sự kiện và nhật ký rồi xác nhận giao dịch. Nếu một bước phát sinh ngoại lệ, chương trình hoàn tác. Nhờ đó một lượt thuê không bị ghi dở dang trong khi thiếu các sự kiện đi cùng. Nếu một phòng đã được người khác đặt trong thời gian người dùng xem đề xuất, máy chủ trả mã HTTP 409 để giao diện báo xung đột.
+
+Trong Firestore, giao dịch đọc tài liệu phòng và các lượt đang giữ lịch. Khi tạo lượt thuê, chương trình đồng thời ghi dữ liệu QR và cập nhật phiên bản đặt phòng trên tài liệu phòng. Hai yêu cầu khác nhau cho cùng phòng vì thế cùng tác động lên tài liệu phòng đó. Khóa chống gửi lặp giải quyết một trường hợp riêng: khi nhận lại yêu cầu cùng khóa, máy chủ có thể tìm và trả lượt thuê trước.
+\subsection{Phân tích hai yêu cầu đến gần nhau}
+Giả sử hai người A và B cùng nhìn thấy phòng còn trống. A gửi yêu cầu trước và hoàn tất giao dịch. Khi B gửi yêu cầu cho cùng khoảng thời gian, điều kiện giao lịch phải xét cả bản ghi của A. Nếu A và B chọn hai khoảng nối tiếp, phép thử hai đầu mút cho kết quả khác và lượt sau có thể được chấp nhận. Tình huống này minh họa rằng đồng thời về thời điểm gửi không đồng nghĩa với xung đột về lịch thuê. Yếu tố quyết định là cùng phòng, trạng thái giữ lịch và khoảng giao nhau.
+
+Một tình huống khác là máy chủ đã ghi lượt thuê nhưng phản hồi chưa đến trình duyệt. Nếu gửi lại cùng khóa, máy chủ có thể tra bản ghi cũ. Tuy nhiên, hàm gửi trên biểu mẫu hiện tạo UUID mới mỗi lần gọi. Việc người dùng bấm lại sau lỗi vì thế không bảo đảm lần sau dùng lại khóa trước. Nút xác nhận được khóa trong lúc đang gửi giúp hạn chế thao tác lặp trực tiếp. Trong tình huống chưa rõ lần đầu thành công hay chưa, lịch sử lượt thuê cung cấp căn cứ để đối chiếu \cite{ui,backend}.
+\subsection{Hủy lượt và vô hiệu hóa quyền nhận phòng}
+Máy chủ đọc lượt thuê theo định danh, kiểm tra tài khoản là chủ lượt hoặc quản trị viên rồi kiểm tra trạng thái còn xác nhận. Không thấy bản ghi dẫn tới lỗi 404. Sai quyền dẫn tới 403. Nếu trạng thái đã thay đổi, máy chủ báo xung đột 409. Các phản hồi này hướng người dùng tới những cách xử lý khác nhau: chọn đúng bản ghi, đăng nhập đúng tài khoản hoặc tải lại trạng thái hiện hành.
+
+Khi hủy thành công trên Firestore, giao dịch ghi trạng thái hủy, thu hồi bản ghi QR nếu tồn tại và lưu sự kiện cùng nhật ký. Trong SQLite, giao dịch cập nhật trạng thái của lượt thuê và thêm sự kiện. Do xác thực QR luôn đối chiếu với trạng thái nghiệp vụ nên một ảnh QR còn nằm trên máy người dùng sau khi hủy không tái lập quyền nhận phòng.
+\subsection{Vòng đời của lượt thuê}
+Sau khi tạo, lượt thuê giữ lịch ở trạng thái \texttt{CONFIRMED}. Nếu người dùng hủy khi đủ điều kiện, lượt đó được loại khỏi tập giữ lịch. Khi nhận phòng thành công, trạng thái chuyển sang \texttt{CHECKED\_IN}. Từ thời điểm này, thao tác điều khiển trên web còn phụ thuộc vào chủ lượt thuê, thời hạn và danh mục tiện ích đã chọn. Việc có tài khoản đăng nhập hoặc biết tên phòng chưa đủ để điều khiển tiện ích của người khác.
+
+Hàm \texttt{process\_booking\_lifecycle} kiểm tra định kỳ các lượt đang hoạt động. Khi đã quá 15 phút kể từ giờ bắt đầu, lượt còn ở trạng thái xác nhận có thể chuyển sang \texttt{NO\_SHOW} nếu dữ liệu hiện diện không cho biết phòng đang có người. Khi lượt đã nhận phòng chạm giờ kết thúc, máy chủ chuyển lượt sang \texttt{COMPLETED} và xử lý tắt thiết bị. Trên SQLite, hàm cập nhật các cờ trạng thái phòng và ghi sự kiện hoàn tất. Trong chế độ Firestore, máy chủ có thể gửi lệnh qua MQTT và cập nhật trạng thái mô phỏng khi lệnh không được gửi thành công. Đây là xử lý ở tầng phần mềm. Việc xác định tải vật lý đã tắt cần quan sát ngõ ra thực tế.
+\section{Thiết kế hội thoại đặt phòng}
+\subsection{Tiếp nhận và bổ sung dữ kiện}
+Hàm \texttt{chat} nhận thông điệp, truy xuất ngữ cảnh và phân tích yêu cầu. Câu hỏi về giá hoặc danh sách phòng có thể được trả lời từ danh mục hiện hành. Với ý định thuê phòng, chương trình thu thập số người, ngày, giờ, thời lượng, tiêu chí chọn phòng và tiện ích. Các trường do Groq trích xuất được kiểm tra trước khi dùng, chẳng hạn thời lượng phải thuộc chính sách đặt phòng. Khi thiếu cấu hình dịch vụ AI, các mẫu xử lý cục bộ vẫn hỗ trợ những yêu cầu quen thuộc \cite{backend}.
+
+Hình~\ref{fig:chat} diễn tả vòng hội thoại theo từng tin nhắn. Mỗi nhánh yêu cầu thêm thông tin kết thúc lượt xử lý hiện tại. Tin nhắn tiếp theo quay lại điểm tiếp nhận và sử dụng ngữ cảnh đã lưu. Với nhiều phòng phù hợp, người dùng có thể cần chọn phòng trước khi tới bước tiện ích.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 14mm]
+\node[flowstep](n0){Nhận tin nhắn, đọc trạng thái phiên và trích trường};
+\node[decision,below=of n0](n1){Đủ dữ kiện hợp lệ?};
+\draw[edge](n0)--(n1);
+\node[side,right=of n1](s1){Hỏi bổ sung hoặc sửa dữ kiện};
+\draw[edge](n1)--node[above,font=\small]{Không}(s1);
+\node[decision,below=of n1](n2){Có phòng phù hợp?};
+\draw[edge](n1)--node[left,font=\small]{Có}(n2);
+\node[side,right=of n2](s2){Báo hết lựa chọn, mời đổi yêu cầu};
+\draw[edge](n2)--node[above,font=\small]{Không}(s2);
+\node[decision,below=of n2](n3){Đã chọn phòng và tiện ích?};
+\draw[edge](n2)--node[left,font=\small]{Có}(n3);
+\node[side,right=of n3](s3){Yêu cầu chọn hoặc bỏ qua tiện ích};
+\draw[edge](n3)--node[above,font=\small]{Không}(s3);
+\node[decision,below=of n3](n4){Đề xuất hiện tại đã được xác nhận?};
+\draw[edge](n3)--node[left,font=\small]{Có}(n4);
+\node[side,right=of n4](s4){Gửi tóm tắt, chờ lượt nhắn tiếp};
+\draw[edge](n4)--node[above,font=\small]{Không}(s4);
+\node[flowstep,below=of n4](n5){Gọi hàm đặt phòng và trả kết quả hoặc lỗi};
+\draw[edge](n4)--node[left,font=\small]{Có}(n5);
+\end{tikzpicture}
+\caption{Luồng đặt phòng qua hội thoại, xét tại mỗi lượt nhắn}\label{fig:chat}
+\end{figure}
+\subsection{Lập đề xuất và xác nhận}
+Ví dụ minh họa, người thuê có thể mở đầu bằng yêu cầu tìm phòng cho bốn người vào ngày mai. Nếu họ bổ sung giờ bắt đầu và thời lượng phù hợp chính sách, chatbot có thể tra cứu danh sách. Sau khi chọn phòng, người dùng chọn tiện ích hoặc bỏ qua. Đề xuất hiển thị tên phòng, số người, khoảng thời gian, tiền phòng, phí tiện ích và tổng dự kiến. Tên phòng và giá phải lấy từ kết quả tra cứu tại thời điểm đó.
+
+Cờ chờ xác nhận gắn với nội dung đề xuất. Chương trình so sánh các dữ kiện như số người, ngày, giờ, thời lượng, tiện ích và bộ lọc phòng với ngữ cảnh trước. Khi các dữ kiện thay đổi, đề xuất phải được xác nhận lại. Nếu nhận lời xác nhận hợp lệ, chatbot gọi hàm đặt phòng chung. Khi hàm trả lỗi, chatbot chuyển lý do cho người dùng. Khi thành công, chatbot trả thông tin lượt thuê và xóa trạng thái đặt phòng vừa hoàn tất.
+\begin{figure}[H]\centering\fbox{\parbox[c][2.4cm][c]{.85\linewidth}{\centering TODO: Chèn ảnh hội thoại thật ở bước chatbot trình bày phòng, khung giờ và chi phí trước khi xác nhận.}}
+\caption{Đề xuất thuê phòng trong cửa sổ chatbot (vị trí chèn ảnh)}\label{fig:chatshot}\end{figure}
+Hình~\ref{fig:chatshot} dành cho đề xuất ở bước chờ xác nhận, khi người dùng còn có thể sửa nhu cầu trước lúc tạo lượt thuê.
+\subsection{Một hội thoại qua từng trạng thái}
+Bảng~\ref{tab:chat-turn} trình bày một kịch bản minh họa theo nhánh đặt phòng. Giả sử ngày được yêu cầu nằm trong tương lai, thời lượng hai giờ thuộc chính sách, danh mục có nhiều phòng phù hợp và người dùng chọn một phòng có quạt. Tên phòng, số tiền và phản hồi hiển thị khi chạy phụ thuộc dữ liệu thật. Kịch bản nhằm giải thích trạng thái xử lý sau từng lượt.
+\begin{table}[H]\centering\caption{Dữ kiện được bổ sung trong một hội thoại đặt phòng minh họa}\label{tab:chat-turn}
+\begin{tabularx}{\linewidth}{@{}p{3.5cm}XX@{}}\hline
+Lời người thuê & Dữ kiện đưa vào phiên & Việc còn phải giải quyết\\\hline
+Ngày mai cần phòng cho 4 người & Ngày theo giờ Việt Nam, số người bằng 4 & Xác định giờ và thời lượng.\\
+14 giờ, học 2 tiếng & Tạo khoảng 14:00--16:00 theo ngày đã biết & Tra lịch và hiển thị lựa chọn.\\
+Chọn phòng theo tên vừa hiển thị & Thu hẹp danh sách theo phòng & Xác định tiện ích thuê thêm.\\
+Thêm quạt & Hoàn tất bước tiện ích & Lập đề xuất gồm phòng, giờ, chi phí.\\
+Xác nhận & Áp dụng cho đề xuất đang chờ & Gọi nghiệp vụ đặt, trả kết quả.\\\hline
+\end{tabularx}\end{table}
+Khóa lưu trạng thái hội thoại được hình thành từ mã người dùng và mã phiên chat. Nhờ đó dữ kiện của người đang tìm phòng gắn với đúng phiên. Khi đặt thành công, chương trình xóa nội dung yêu cầu đã hoàn tất. Nếu người dùng bắt đầu yêu cầu mới, số người hoặc giờ của buổi trước không nên tự động trở thành dữ kiện cho buổi tiếp theo. Việc xóa chỉ diễn ra sau khi có kết quả thành công ở đường đi này.
+
+Phản hồi của API có thể chứa văn bản, danh sách phòng hoặc đối tượng lượt thuê. Hàm \texttt{sendChat} thêm lời đáp vào khung hội thoại. Khi phản hồi có đối tượng lượt thuê, giao diện gọi cùng chức năng mở QR và tải lại thông tin phòng như sau thao tác trực tiếp. Một câu trả lời bằng văn bản nhắc tới việc đặt phòng sẽ không tự kích hoạt bước mở QR.
+\subsection{Giải thích khi không có lựa chọn}
+Khi danh sách kết quả rỗng, hàm hội thoại so sánh từng tập con của danh mục. Đầu tiên là toàn bộ phòng, tiếp đến là phòng đủ chỗ, phòng đủ tiện ích và cuối cùng là phòng khớp tên hoặc loại đang yêu cầu. Nếu tất cả các bước trên đều còn ứng viên nhưng truy vấn lịch trả rỗng, lý do nằm ở khoảng thời gian. Cách tách theo thứ tự cho phép viết lời đáp cụ thể hơn một thông báo chung.
+
+Ví dụ, nếu nhóm cần nhiều chỗ hơn sức chứa lớn nhất, hệ thống có thể thông báo sức chứa lớn nhất đang có. Nếu có phòng đủ chỗ nhưng thiếu tổ hợp tiện ích, chatbot có thể đề nghị bỏ bớt tiện ích. Nếu có phòng phù hợp mọi thuộc tính nhưng trùng lịch, ngày hoặc giờ mới là dữ kiện cần thay đổi. Khi người dùng nêu tiện ích từ sớm, chương trình có thể giữ làm gợi ý cho bước chọn tiện ích. Trong đường tìm phòng ban đầu, bộ lọc tiện ích được áp dụng sau khi bước xác nhận tiện ích đã hoàn tất. Điều này tránh loại phòng chỉ vì một gợi ý người dùng còn đang cân nhắc.
+Hình~\ref{fig:whyempty} diễn giải thứ tự xét nguyên nhân khi danh sách trống. Khác với phép lọc từng phòng ở Hình~\ref{fig:tim}, mỗi câu hỏi trong lưu đồ này xét cả tập ứng viên còn lại. Nếu tập rỗng ngay tại một bước thì dữ kiện của bước đó đủ để giải thích kết quả cho người dùng.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=7mm and 15mm]
+\node[flowstep](a){Danh sách kết quả trống};
+\node[decision,below=of a](b){Danh mục có phòng?};
+\node[decision,below=of b](c){Có phòng đủ chỗ?};
+\node[decision,below=of c](d){Có phòng đủ tiện ích?};
+\node[decision,below=of d](e){Có phòng khớp tên hoặc loại?};
+\node[flowstep,below=of e](f){Báo trùng lịch trong khung giờ yêu cầu};
+\draw[edge](a)--(b);
+\foreach \x/\y in {b/c,c/d,d/e,e/f}{\draw[edge](\x)--node[left,font=\small]{Có}(\y);}
+\foreach \x/\z in {b/{Chưa có phòng được cấu hình},c/{Nêu sức chứa lớn nhất},d/{Gợi ý thay đổi tiện ích},e/{Nêu phòng phù hợp với các điều kiện còn lại}}{
+\node[side,right=of \x](r\x){\z};\draw[edge](\x)--node[above,font=\small]{Không}(r\x);}
+\end{tikzpicture}
+\caption{Chẩn đoán nguyên nhân chatbot không tìm thấy phòng}\label{fig:whyempty}
+\end{figure}
+\subsection{Phạm vi sử dụng Groq}
+Với câu hỏi về giá và danh mục, chương trình có các nhánh trả lời từ dữ liệu phòng. Với yêu cầu đặt diễn đạt tự nhiên, nhánh Groq có thể trích thông tin rồi chuyển về bộ xử lý cục bộ. Số người phải thuộc miền hợp lệ, thời gian cần đúng dạng và thời lượng phải có trong chính sách trước khi tham gia tìm phòng. Nếu dịch vụ trả một tên tiện ích lạ, phần ánh xạ theo danh mục là điểm kiểm soát trước khi tạo yêu cầu.
+
+Mỗi loại lỗi cần được hiểu theo nơi phát sinh. Lỗi dịch vụ ngôn ngữ liên quan tới bước diễn giải câu. Không có phòng là kết quả nghiệp vụ tra cứu. Lỗi 409 ở bước cuối phản ánh lịch vừa thay đổi hoặc trạng thái không còn phù hợp. Khi xây dựng bộ kiểm thử chatbot, ba trường hợp cần các điều kiện đầu khác nhau. Đo duy nhất số câu nhận được phản hồi chưa đủ để kết luận chatbot đã tạo đúng lượt thuê.
+\section{Quản trị và cấu hình vận hành}
+Quản trị viên thay đổi tên, sức chứa, giá phòng, danh mục và phí tiện ích. Thay đổi sức chứa ảnh hưởng đến các lần tra cứu sau. Thay đổi giá làm thay đổi báo giá cho lượt đặt mới, trong khi lượt đã tạo lưu các khoản phí tại thời điểm ghi nhận. Giao diện quản trị còn hỗ trợ theo dõi lượt thuê, trạng thái phòng, cấu hình thiết bị và nhật ký \cite{ui,guide}.
+
+Để vận hành cục bộ, ứng dụng nạp các phụ thuộc Python từ \texttt{requirements.txt} và khởi động bằng Uvicorn với đối tượng ứng dụng \texttt{app:app}. Khi dùng Firestore, máy chủ cần cấu hình thông tin kết nối. Đường dẫn \texttt{/api/health} cung cấp thông tin về chế độ hoạt động. Cấu hình Groq phục vụ phần hội thoại và cấu hình MQTT phục vụ giao tiếp thiết bị là hai phần độc lập. Trong luồng đồng bộ của firmware đang mô tả, bộ điều khiển gọi API qua HTTP trên kết nối mạng \cite{firm}.
+\subsection{Cập nhật danh mục và chính sách thuê}
+Quản trị viên có thể điều chỉnh cấu hình chung và cấu hình theo phòng. Đổi đơn giá của tiện ích tác động đến chi phí ở các lần tạo lượt sau. Gán tiện ích cho phòng xác định nơi có thể chọn tiện ích đó. Khóa một thiết bị điều khiển có tác động ở lúc vận hành. Những thao tác này liên quan cùng một thiết bị nhưng sửa những thuộc tính khác nhau. Khi tra nguyên nhân một mục không xuất hiện trên màn hình chọn tiện ích, trước hết cần kiểm tra trạng thái danh mục và liên kết với phòng.
+
+Chính sách đặt phòng chứa danh sách thời lượng hợp lệ và bước chọn giờ. Nhánh SQLite lưu chính sách trong bảng siêu dữ liệu, còn nhánh Firestore lưu trong tài liệu cấu hình ứng dụng. Hàm đọc có bộ nhớ đệm 30 giây. Khi quản trị viên lưu, hàm cập nhật cả nơi lưu trữ và bộ nhớ đệm trong tiến trình xử lý, đồng thời ghi dấu vết thay đổi. Giao diện tải chính sách để xây dựng lại lựa chọn và máy chủ vẫn kiểm tra khi nhận yêu cầu. Nhờ đó dữ liệu đặt phòng chịu kiểm soát ngay cả khi trình duyệt còn hiển thị lựa chọn cũ.
+\subsection{Theo dõi qua nhật ký và màn hình vận hành}
+Khi có phản ánh về một lượt thuê, điểm bắt đầu hợp lý là định danh lượt và thời điểm xảy ra sự việc. Trên bản ghi nghiệp vụ có thể đối chiếu phòng, tài khoản, trạng thái và chi phí. Sau đó có thể xem chuỗi sự kiện để biết lượt được tạo, bị hủy hay đã nhận phòng. Nhật ký quản trị bổ sung thông tin về thao tác cấu hình hoặc lệnh thiết bị. Giữa những bản ghi này, định danh phòng và định danh lượt thuê giúp nối các diễn biến lại với nhau.
+
+Một phòng có thể vẫn có lịch dù bộ điều khiển đang ngoại tuyến. Màn hình quản trị hiển thị thông tin kết nối phục vụ vận hành, trong khi chức năng tìm lịch xét bản ghi thuê. Khi theo dõi ca mất kết nối, cần ghi riêng thời điểm máy chủ nhận tin cuối, thời điểm đánh dấu ngoại tuyến và thời điểm có phản hồi trở lại. Các số đo trên thiết bị thật sẽ được bổ sung khi thực hiện chương tích hợp.
+\section{Giao tiếp giữa phần mềm và bộ điều khiển tại phòng}
+Bộ điều khiển gửi mã quét và phòng đang chọn đến \texttt{/api/iot/qr/validate}. Máy chủ xác thực khóa thiết bị, giải mã token, tra cứu phòng từ lượt thuê và đối chiếu với phòng đang chọn. Điều này ngăn một mã hợp lệ của phòng khác được dùng tại phòng hiện tại. Tiếp đó, hàm xác thực kiểm tra hạn mã, trạng thái lượt thuê và cửa sổ nhận phòng. Hình~\ref{fig:qr} biểu diễn các nhánh phản hồi chính \cite{backend,firm}.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 14mm]
+\node[flowstep](n0){Nhận mã QR và thông tin phòng đang chọn};
+\node[decision,below=of n0](n1){Khóa thiết bị hợp lệ?};
+\draw[edge](n0)--(n1);
+\node[side,right=of n1](s1){Từ chối yêu cầu};
+\draw[edge](n1)--node[above,font=\small]{Không}(s1);
+\node[decision,below=of n1](n2){Mã hợp lệ và tìm thấy lượt thuê?};
+\draw[edge](n1)--node[left,font=\small]{Có}(n2);
+\node[side,right=of n2](s2){Báo lỗi mã hoặc lượt thuê};
+\draw[edge](n2)--node[above,font=\small]{Không}(s2);
+\node[decision,below=of n2](n3){Khớp phòng và điều kiện nhận phòng?};
+\draw[edge](n2)--node[left,font=\small]{Có}(n3);
+\node[side,right=of n3](s3){Trả lý do từ chối};
+\draw[edge](n3)--node[above,font=\small]{Không}(s3);
+\node[flowstep,below=of n3](n4){Ghi nhận check-in hoặc cấp lại quyền cho phiên đang hoạt động};
+\draw[edge](n3)--node[left,font=\small]{Có}(n4);
+\node[flowstep,below=of n4](n5){Trả quyền đối với từng tiện ích};
+\draw[edge](n4)--(n5);
+\end{tikzpicture}
+\caption{Nhánh xác thực mã ở giao diện dành cho bộ điều khiển}\label{fig:qr}
+\end{figure}
+Sau khi nhận phòng, giao diện điều khiển cho phép người thuê gửi lựa chọn bật hoặc tắt tiện ích. Firmware gọi \texttt{/api/iot/room-state} để đọc trạng thái. Quyền sử dụng một thiết bị và trạng thái bật của thiết bị có ý nghĩa khác nhau: thuê thêm quạt cấp quyền điều khiển quạt, còn thao tác bật phát sinh khi người dùng yêu cầu. Nếu bộ điều khiển khởi động lại trong phiên hợp lệ, đường xác thực thiết bị có nhánh cấp lại quyền cho lượt đã nhận phòng.
+
+\subsection{Quyền tiện ích và trạng thái đầu ra}
+Hàm \texttt{booking\_control\_mask} ánh xạ đèn, quạt và loa lần lượt vào bit 0, 1 và 2. Giá trị một bit trong mặt nạ quyền cho biết tiện ích tương ứng có trong lượt thuê. Một mặt nạ khác phản ánh trạng thái thiết bị đang lưu tại phòng. Khi trả lời yêu cầu đồng bộ, máy chủ lấy phép AND theo bit giữa trạng thái và quyền. Bảng~\ref{tab:mask} minh họa cho lượt chỉ đăng ký quạt. Các số trong bảng biểu diễn ba bit theo thứ tự loa, quạt, đèn.
+\begin{table}[H]\centering\caption{Minh họa lọc trạng thái theo quyền của lượt thuê}\label{tab:mask}
+\begin{tabularx}{\linewidth}{@{}cccX@{}}\hline
+Quyền & Trạng thái phòng & Trả về & Ý nghĩa\\\hline
+010 & 000 & 000 & Có quyền dùng quạt, hiện quạt đang tắt.\\
+010 & 010 & 010 & Quạt được phép và đang bật.\\
+010 & 011 & 010 & Trạng thái đèn bị loại khỏi phản hồi cho lượt này.\\\hline
+\end{tabularx}\end{table}
+Ở chiều gửi lệnh từ web, máy chủ kiểm tra tài khoản sở hữu lượt thuê, trạng thái đã nhận phòng và thời gian bắt đầu, kết thúc. Tập thiết bị người dùng muốn điều khiển phải nằm trong tập tiện ích được phép. Ở chiều trả trạng thái cho bộ điều khiển, máy chủ lại lọc theo quyền. Hai lần kiểm tra tương ứng hai hướng trao đổi và bảo vệ cùng một quy tắc nghiệp vụ.
+\subsection{Các mốc đối chiếu khi tích hợp}
+Giả sử một lượt thuê có quyền dùng quạt. Trước giờ bắt đầu, mã có thể được tiếp nhận trong cửa sổ check-in nhưng API remote của chủ lượt vẫn kiểm tra giờ thuê. Trong giờ thuê, sau khi nhận phòng, yêu cầu bật quạt mới có đủ điều kiện về người dùng, thời gian và tiện ích. Khi hết giờ, yêu cầu đồng bộ phải xét lại thời điểm kết thúc. Việc lưu mã QR hoặc để trang remote mở liên tục không kéo dài khoảng quyền của lượt.
+
+Trong lần thử trên mô hình thật, chuỗi này cung cấp những điểm cần ghi minh chứng riêng: phản hồi xác thực mã cho đúng phòng, lựa chọn quạt trên giao diện, trạng thái mà API trả cho thiết bị và thay đổi quan sát được tại ngõ ra. Nếu dừng ở ảnh màn hình sau khi nhấn nút, mới quan sát được phía web. Nếu chỉ quan sát tải bật, thiếu căn cứ để liên hệ sự kiện đó với đúng lượt thuê. Phần kiểm thử tích hợp cần liên kết các mốc bằng cùng phòng, lượt thuê và thời gian quan sát.
+
+
+Kết quả của chương này là mô tả đường đi của yêu cầu từ giao diện đến giao dịch đặt phòng và giao tiếp nhận phòng. Việc xác nhận ngõ ra thật thay đổi theo lệnh, đo thời gian xác thực qua Wi-Fi và đối chiếu tín hiệu hiện diện với giao diện quản trị cần được thực hiện trong chương tích hợp và kiểm thử.
+
+
