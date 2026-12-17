@@ -559,7 +559,7 @@ void loop() {
   pollQrRoomSelector();
   pollQrPresenceSensor();
   pollQrLcdRoomScroll();
-  pollQrLcdStatus(isQrPresenceDetected());
+  pollQrLcdStatus(showPresenceForSelectedRoom());
   pollBackupControls();
   pollQrEndBuzzer();
   vTaskDelay(pdMS_TO_TICKS(10));

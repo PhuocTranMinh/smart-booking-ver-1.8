@@ -12,12 +12,12 @@
 #define QR_RELAY_DRIVER_PIN 47
 #endif
 #ifndef QR_RELAY_ON_LEVEL
-// Many relay modules are active-low. Set this to HIGH for an active-high module.
-#define QR_RELAY_ON_LEVEL LOW
+// The speaker relay driver is active-high.
+#define QR_RELAY_ON_LEVEL HIGH
 #endif
 #ifndef QR_FAN_RELAY_ON_LEVEL
-// Most 5 V relay modules use a low-level trigger. Change to HIGH if needed.
-#define QR_FAN_RELAY_ON_LEVEL LOW
+// The fan relay driver is active-high.
+#define QR_FAN_RELAY_ON_LEVEL HIGH
 #endif
 
 static constexpr uint8_t QR_PERMISSION_LED = 1 << 0;

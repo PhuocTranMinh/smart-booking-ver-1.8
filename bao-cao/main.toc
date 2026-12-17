@@ -8,51 +8,47 @@
 \contentsline {section}{\numberline {1.4}Mục tiêu và phạm vi thực hiện}{4}{section*.13}%
 \contentsline {section}{\numberline {1.5}Phương pháp thực hiện và căn cứ đánh giá}{5}{section*.14}%
 \contentsline {section}{\numberline {1.6}Bố cục báo cáo}{6}{section*.15}%
-\contentsline {chapter}{\numberline {2}CƠ SỞ CÔNG NGHỆ VÀ KIẾN TRÚC HỆ THỐNG CHO THUÊ PHÒNG HỌC}{7}{chapter*.16}%
-\contentsline {section}{\numberline {2.1}Kiến trúc tổng thể}{7}{section*.17}%
-\contentsline {section}{\numberline {2.2}Mô hình lịch thuê và chi phí sử dụng}{8}{section*.19}%
-\contentsline {subsection}{\numberline {2.2.1}Khoảng thời gian và điều kiện trùng lịch}{8}{subsection*.20}%
-\contentsline {subsection}{\numberline {2.2.2}Tiền phòng và phí tiện ích}{9}{subsection*.23}%
-\contentsline {section}{\numberline {2.3}Giao diện web, API và lưu trữ}{10}{section*.25}%
-\contentsline {subsection}{\numberline {2.3.1}Hai bài toán nhất quán khi có nhiều yêu cầu}{10}{subsection*.26}%
-\contentsline {subsection}{\numberline {2.3.2}Phiên đăng nhập và dữ liệu nghiệp vụ}{11}{subsection*.27}%
-\contentsline {section}{\numberline {2.4}Chatbot hội thoại nhiều lượt}{11}{section*.28}%
-\contentsline {section}{\numberline {2.5}Xác thực người dùng và mã QR}{12}{section*.30}%
-\contentsline {section}{\numberline {2.6}Bộ điều khiển ESP32-S3 và quá trình đọc mã QR}{12}{section*.31}%
-\contentsline {subsection}{\numberline {2.6.1}Vai trò của bộ điều khiển tại phòng}{12}{subsection*.32}%
-\contentsline {subsection}{\numberline {2.6.2}Từ ảnh thang xám đến quyết định nhận phòng}{13}{subsection*.34}%
-\contentsline {section}{\numberline {2.7}Cảm biến hiện diện, hiển thị và điều khiển thiết bị}{14}{section*.36}%
-\contentsline {subsection}{\numberline {2.7.1}Từ tín hiệu PIR đến trạng thái hiện diện}{14}{subsection*.37}%
-\contentsline {subsection}{\numberline {2.7.2}LCD, nút bấm và các ngõ ra của bộ điều khiển}{15}{subsection*.39}%
-\contentsline {section}{\numberline {2.8}Đồng bộ giữa website và thiết bị tại phòng}{16}{section*.41}%
-\contentsline {subsection}{\numberline {2.8.1}Quyền điều khiển và trạng thái yêu cầu}{16}{subsection*.42}%
-\contentsline {subsection}{\numberline {2.8.2}Mất kết nối và kết thúc phiên}{16}{subsection*.43}%
-\contentsline {chapter}{\numberline {3}THIẾT KẾ VÀ TRIỂN KHAI WEBSITE, CHATBOT}{18}{chapter*.44}%
-\contentsline {section}{\numberline {3.1}Yêu cầu chức năng và tác nhân}{18}{section*.45}%
-\contentsline {subsection}{\numberline {3.1.1}Đặc tả ca sử dụng đặt phòng}{18}{subsection*.47}%
-\contentsline {subsection}{\numberline {3.1.2}Tiêu chí đọc kết quả trên giao diện}{19}{subsection*.48}%
-\contentsline {section}{\numberline {3.2}Thành phần phần mềm và đường đi của yêu cầu}{19}{section*.49}%
-\contentsline {subsection}{\numberline {3.2.1}Đăng ký, đăng nhập và khôi phục phiên}{19}{subsection*.50}%
-\contentsline {subsection}{\numberline {3.2.2}Các trao đổi chính giữa trình duyệt và API}{20}{subsection*.51}%
-\contentsline {section}{\numberline {3.3}Thiết kế dữ liệu}{20}{section*.53}%
-\contentsline {subsection}{\numberline {3.3.1}Quan hệ giữa phòng, tiện ích và lượt thuê}{21}{subsection*.55}%
-\contentsline {subsection}{\numberline {3.3.2}Truy vết một thay đổi}{22}{subsection*.57}%
-\contentsline {section}{\numberline {3.4}Tra cứu phòng trên website}{22}{section*.58}%
-\contentsline {subsection}{\numberline {3.4.1}Từ danh sách phòng đến cửa sổ chọn tiện ích}{23}{subsection*.61}%
-\contentsline {section}{\numberline {3.5}Ghi nhận lượt thuê và xử lý xung đột}{24}{section*.62}%
-\contentsline {subsection}{\numberline {3.5.1}Phân tích hai yêu cầu đến gần nhau}{26}{subsection*.64}%
-\contentsline {subsection}{\numberline {3.5.2}Hủy lượt và vô hiệu hóa quyền nhận phòng}{26}{subsection*.65}%
-\contentsline {subsection}{\numberline {3.5.3}Vòng đời của lượt thuê}{26}{subsection*.66}%
-\contentsline {section}{\numberline {3.6}Thiết kế hội thoại đặt phòng}{27}{section*.67}%
-\contentsline {subsection}{\numberline {3.6.1}Tiếp nhận và bổ sung dữ kiện}{27}{subsection*.68}%
-\contentsline {subsection}{\numberline {3.6.2}Lập đề xuất và xác nhận}{28}{subsection*.70}%
-\contentsline {subsection}{\numberline {3.6.3}Một hội thoại qua từng trạng thái}{29}{subsection*.72}%
-\contentsline {subsection}{\numberline {3.6.4}Giải thích khi không có lựa chọn}{30}{subsection*.74}%
-\contentsline {subsection}{\numberline {3.6.5}Phạm vi sử dụng Groq}{31}{subsection*.76}%
-\contentsline {section}{\numberline {3.7}Quản trị và cấu hình vận hành}{32}{section*.77}%
-\contentsline {subsection}{\numberline {3.7.1}Cập nhật danh mục và chính sách thuê}{32}{subsection*.78}%
-\contentsline {subsection}{\numberline {3.7.2}Theo dõi qua nhật ký và màn hình vận hành}{32}{subsection*.79}%
-\contentsline {section}{\numberline {3.8}Giao tiếp giữa phần mềm và bộ điều khiển tại phòng}{33}{section*.80}%
-\contentsline {subsection}{\numberline {3.8.1}Quyền tiện ích và trạng thái đầu ra}{34}{subsection*.82}%
-\contentsline {subsection}{\numberline {3.8.2}Các mốc đối chiếu khi tích hợp}{34}{subsection*.84}%
-\contentsline {chapter}{TÀI LIỆU THAM KHẢO}{36}{section*.85}%
+\contentsline {chapter}{\numberline {2}CƠ SỞ LÝ THUYẾT}{7}{chapter*.16}%
+\contentsline {section}{\numberline {2.1}Quản lý tài nguyên theo thời gian}{8}{section*.18}%
+\contentsline {subsection}{\numberline {2.1.1}Biểu diễn khung giờ và kiểm tra xung đột lịch}{8}{subsection*.19}%
+\contentsline {subsection}{\numberline {2.1.2}Tính chi phí theo thời lượng và dịch vụ sử dụng}{9}{subsection*.22}%
+\contentsline {section}{\numberline {2.2}Kiến trúc ứng dụng web và quản lý dữ liệu}{10}{section*.25}%
+\contentsline {subsection}{\numberline {2.2.1}Mô hình máy khách -- máy chủ và trao đổi qua API}{10}{subsection*.26}%
+\contentsline {subsection}{\numberline {2.2.2}Giao dịch dữ liệu và tính nhất quán khi có yêu cầu đồng thời}{11}{subsection*.28}%
+\contentsline {section}{\numberline {2.3}Xử lý yêu cầu bằng hội thoại}{12}{section*.30}%
+\contentsline {subsection}{\numberline {2.3.1}Nhận diện ý định và trích xuất thông tin}{12}{subsection*.31}%
+\contentsline {subsection}{\numberline {2.3.2}Duy trì ngữ cảnh, hỏi bổ sung và xác nhận yêu cầu}{13}{subsection*.32}%
+\contentsline {section}{\numberline {2.4}Xác thực và kiểm soát quyền sử dụng}{14}{section*.35}%
+\contentsline {subsection}{\numberline {2.4.1}Xác thực tài khoản và phân quyền thao tác}{14}{subsection*.36}%
+\contentsline {subsection}{\numberline {2.4.2}Biểu diễn thông tin bằng mã QR và xác thực lượt sử dụng}{14}{subsection*.37}%
+\contentsline {section}{\numberline {2.5}Thu nhận tín hiệu và điều khiển tại chỗ}{16}{section*.39}%
+\contentsline {subsection}{\numberline {2.5.1}Nguyên lý thu nhận ảnh và nhận biết hiện diện}{16}{subsection*.40}%
+\contentsline {subsection}{\numberline {2.5.2}Nguyên lý xử lý tín hiệu, điều khiển ngõ ra và đồng bộ qua mạng}{17}{subsection*.43}%
+\contentsline {chapter}{\numberline {3}PHÂN TÍCH, THIẾT KẾ VÀ TRIỂN KHAI PHẦN MỀM}{19}{chapter*.45}%
+\contentsline {section}{\numberline {3.1}Phân tích yêu cầu hệ thống}{19}{section*.46}%
+\contentsline {subsection}{\numberline {3.1.1}Tác nhân và phạm vi sử dụng}{19}{subsection*.47}%
+\contentsline {subsection}{\numberline {3.1.2}Yêu cầu chức năng theo vòng đời lượt thuê}{20}{subsection*.48}%
+\contentsline {subsection}{\numberline {3.1.3}Ràng buộc vận hành và tiêu chí chấp nhận}{20}{subsection*.49}%
+\contentsline {section}{\numberline {3.2}Thiết kế kiến trúc và dữ liệu}{21}{section*.51}%
+\contentsline {subsection}{\numberline {3.2.1}Kiến trúc tổng thể và vai trò của các thành phần}{21}{subsection*.52}%
+\contentsline {subsection}{\numberline {3.2.2}Mô hình dữ liệu và trạng thái lượt thuê}{21}{subsection*.54}%
+\contentsline {subsection}{\numberline {3.2.3}Thiết kế lưu trữ tài liệu với Firestore}{23}{subsection*.57}%
+\contentsline {subsubsection}{Tài khoản, danh mục và trạng thái hiện hành}{23}{table.caption.59}%
+\contentsline {subsubsection}{Lượt đặt, QR và kiểm soát yêu cầu gửi lại}{25}{table.caption.59}%
+\contentsline {subsubsection}{Sự kiện, nhật ký và cấu hình hệ thống}{26}{figure.caption.60}%
+\contentsline {subsection}{\numberline {3.2.4}Thiết kế giao tiếp giữa phần mềm và bộ điều khiển}{27}{subsection*.61}%
+\contentsline {section}{\numberline {3.3}Triển khai các chức năng nghiệp vụ}{28}{section*.63}%
+\contentsline {subsection}{\numberline {3.3.1}Tra cứu phòng và lập báo giá}{28}{subsection*.64}%
+\contentsline {subsection}{\numberline {3.3.2}Xác nhận lượt thuê, kiểm tra xung đột và xử lý yêu cầu gửi lặp}{28}{subsection*.66}%
+\contentsline {subsection}{\numberline {3.3.3}Cấu trúc và lưu trữ mã QR}{29}{subsection*.68}%
+\contentsline {subsection}{\numberline {3.3.4}Hủy lượt thuê, cấp mã QR và xác thực nhận phòng}{31}{subsection*.72}%
+\contentsline {subsection}{\numberline {3.3.5}Quản lý phiên sử dụng và quyền điều khiển tiện ích}{32}{subsection*.74}%
+\contentsline {section}{\numberline {3.4}Triển khai giao diện web}{32}{section*.76}%
+\contentsline {subsection}{\numberline {3.4.1}Giao diện người thuê}{32}{subsection*.77}%
+\contentsline {subsection}{\numberline {3.4.2}Giao diện quản trị}{34}{subsection*.81}%
+\contentsline {section}{\numberline {3.5}Triển khai chatbot}{35}{section*.83}%
+\contentsline {subsection}{\numberline {3.5.1}Tiếp nhận tin nhắn và quản lý ngữ cảnh}{35}{subsection*.84}%
+\contentsline {subsection}{\numberline {3.5.2}Thu thập dữ kiện, đề xuất phương án và xác nhận đặt phòng}{36}{subsection*.85}%
+\contentsline {subsection}{\numberline {3.5.3}Xử lý yêu cầu thiếu thông tin, không có phòng phù hợp và lỗi dịch vụ}{37}{subsection*.88}%
+\contentsline {section}{\numberline {3.6}Cấu hình và vận hành phần mềm}{38}{section*.90}%
+\contentsline {chapter}{TÀI LIỆU THAM KHẢO}{39}{section*.91}%

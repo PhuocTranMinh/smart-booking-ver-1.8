@@ -44,7 +44,8 @@ Không cần kích hoạt `.venv` bằng `Activate.ps1`. Mở http://127.0.0.1:8
 - `POST /api/iot/qr/validate` dùng cho ESP32; cần header `X-Device-Key` khớp biến môi trường `IOT_DEVICE_KEY`, body `{ "token": "...", "selected_room_id": 1 }`. Backend chỉ check-in nếu QR thuộc phòng đang chọn; response có `control_mask` theo tiện ích đã đặt.
 - `POST /api/iot/room-state` nhận cùng token và khóa thiết bị, chỉ trả trạng thái web cho booking đã check-in và còn hiệu lực. ESP32 gọi định kỳ để đồng bộ thao tác Bật/Tắt trên mục Remote thiết bị.
 - `GET /api/iot/rooms` trả danh sách phòng cho nút chọn phòng trên ESP32; endpoint cần `X-Device-Key`.
-- `POST /api/iot/telemetry` nhận HTTP telemetry mô phỏng; payload có thể gồm `devices: {"lamp": true, "fan": false, "speaker": true}`.
+- `POST /api/iot/telemetry` nhận HTTP telemetry và yêu cầu header `X-Device-Key` khớp với `IOT_DEVICE_KEY` trên backend. Payload có thể gồm `devices: {"lamp": true, "fan": false, "speaker": true}`.
+- Nút giả lập hiện diện trên web gọi `POST /api/admin/telemetry/simulate` bằng phiên đăng nhập Administrator.
 - `POST /api/admin/rooms/{id}/devices` để Admin cập nhật trạng thái thiết bị; backend gửi lệnh MQTT nếu có broker, nếu không thì cập nhật mô phỏng HTTP.
 - `GET /api/admin/bookings`, `GET /api/admin/audit`, `GET /api/admin/devices`, `GET/PATCH /api/admin/amenities`, `PUT /api/admin/rooms/{id}/amenities`, `PATCH /api/admin/rooms/{id}`, `PATCH /api/admin/devices/{room_id}/{device}`
 

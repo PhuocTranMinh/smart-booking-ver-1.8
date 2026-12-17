@@ -23,10 +23,10 @@
 <text x="754" y="445" class="n">LCD và relay lấy 5 V. Nối GND nguồn 5 V với GND ESP32.</text>
 <rect x="35" y="485" width="675" height="325" rx="15" fill="white" stroke="#c4d2dc"/>
 <text x="58" y="523" class="h">03   Bốn nút thường hở</text>
-<text x="59" y="569" class="p">GPIO 40</text>
+<text x="59" y="569" class="p">GPIO 14</text>
 <path d="M305 563h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="563" r="4" fill="#087d73"/><circle cx="360" cy="563" r="4" fill="#087d73"/>
 <text x="378" y="569" class="p">Chân A nút chọn phòng</text>
-<text x="59" y="608" class="p">GPIO 14</text>
+<text x="59" y="608" class="p">GPIO 40</text>
 <path d="M305 602h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="602" r="4" fill="#087d73"/><circle cx="360" cy="602" r="4" fill="#087d73"/>
 <text x="378" y="608" class="p">Chân A nút đèn</text>
 <text x="59" y="647" class="p">GPIO 1</text>
@@ -65,7 +65,7 @@
 <text x="58" y="868" class="h">05   Relay K1 điều khiển quạt DC</text>
 <text x="59" y="914" class="p">GPIO 42</text>
 <path d="M305 908h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="908" r="4" fill="#087d73"/><circle cx="360" cy="908" r="4" fill="#087d73"/>
-<text x="378" y="914" class="p">IN của K1 (kích LOW mặc định)</text>
+<text x="378" y="914" class="p">IN của K1 (kích HIGH mặc định)</text>
 <text x="59" y="953" class="p">VCC của module K1</text>
 <path d="M305 947h55" stroke="#087d73" stroke-width="3"/><circle cx="305" cy="947" r="4" fill="#087d73"/><circle cx="360" cy="947" r="4" fill="#087d73"/>
 <text x="378" y="953" class="p">Nguồn +5 V ổn áp</text>
@@ -87,7 +87,7 @@
 <text x="753" y="868" class="h">06   Relay K2 đại diện cho mục Loa trên web</text>
 <text x="754" y="914" class="p">GPIO 47</text>
 <path d="M1000 908h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="908" r="4" fill="#087d73"/><circle cx="1055" cy="908" r="4" fill="#087d73"/>
-<text x="1073" y="914" class="p">IN của K2 (kích LOW)</text>
+<text x="1073" y="914" class="p">IN của K2 (kích HIGH)</text>
 <text x="754" y="953" class="p">VCC của module K2</text>
 <path d="M1000 947h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="947" r="4" fill="#087d73"/><circle cx="1055" cy="947" r="4" fill="#087d73"/>
 <text x="1073" y="953" class="p">Nguồn +5 V ổn áp</text>
@@ -103,7 +103,7 @@
 <text x="754" y="1109" class="p">NC của K2</text>
 <path d="M1000 1103h55" stroke="#087d73" stroke-width="3"/><circle cx="1000" cy="1103" r="4" fill="#087d73"/><circle cx="1055" cy="1103" r="4" fill="#087d73"/>
 <text x="1073" y="1109" class="p">Để trống</text>
-<text x="754" y="1182" class="n">VCC module relay K2 nối VIN (5 V). IN nhận GPIO 47 (kích LOW).</text>
+<text x="754" y="1182" class="n">VCC module relay K2 nối VIN (5 V). IN nhận GPIO 47 (kích HIGH).</text>
 <text x="754" y="1205" class="n">COM, NO, NC để trống. Relay chỉ tượng trưng mục Loa trên web.</text>
 <rect x="35" y="1245" width="675" height="270" rx="15" fill="white" stroke="#c4d2dc"/>
 <text x="58" y="1283" class="h">07   Camera OV3660</text>
@@ -118,7 +118,7 @@
 <text x="754" y="1380" class="n">Ngắt USB và nguồn ngoài trong lúc đấu.</text>
 <text x="754" y="1403" class="n">Không cấp đồng thời 5 V ngoài và USB nếu board không có mạch chống cấp ngược.</text>
 <text x="754" y="1426" class="n">Với module 2 kênh: IN1 = GPIO 42, IN2 = GPIO 47.</text>
-<text x="754" y="1449" class="n">Firmware mặc định K1 và K2 kích LOW. Nếu module chỉ có</text>
+<text x="754" y="1449" class="n">Firmware mặc định K1 và K2 kích HIGH. Nếu module chỉ có</text>
 <text x="754" y="1472" class="n">một mức kích chung, chỉnh firmware cho khớp trước khi gắn tải.</text>
 <text x="754" y="1495" class="n">Sơ đồ dùng tải DC điện áp thấp.</text>
 </svg>

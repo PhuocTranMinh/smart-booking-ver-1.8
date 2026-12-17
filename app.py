@@ -252,6 +252,8 @@ def init_db() -> None:
         if "last_seen" not in columns:
             c.execute("ALTER TABLE rooms ADD COLUMN last_seen TEXT")
         booking_columns = {row[1] for row in c.execute("PRAGMA table_info(bookings)").fetchall()}
+        if "requires_rescan" not in booking_columns:
+            c.execute("ALTER TABLE bookings ADD COLUMN requires_rescan INTEGER NOT NULL DEFAULT 0")
         if "amenities" not in booking_columns:
             c.execute("ALTER TABLE bookings ADD COLUMN amenities TEXT NOT NULL DEFAULT '[]'")
         if "room_cost" not in booking_columns:
@@ -427,7 +429,7 @@ def seed_firestore_rooms() -> None:
             migration_batch = FIRESTORE.batch()
             writes = 0
             for raw in rows[offset:offset + chunk_size]:
-                document_id = str(raw.get("id") or (raw.get("username", "").strip().casefold() if collection_name == "users" else "") or uuid.uuid4().hex)
+                document_id = str(raw.get("id") or (raw.get("username", "").strip() if collection_name == "users" else "") or uuid.uuid4().hex)
                 ref = collection_ref.document(document_id)
                 if ref.get().exists:
                     continue
@@ -1277,6 +1279,7 @@ class IoTQRIn(BaseModel):
 
 
 class IoTStateIn(BaseModel):
+    require_rescan: bool = False
     button_mask: int = Field(default=0, ge=0, le=7)
     button_state: int = Field(default=0, ge=0, le=7)
     token: str = Field(min_length=1, max_length=2048)
@@ -1329,7 +1332,7 @@ def password_digest(password: str, salt: bytes) -> str:
 
 
 def create_user_account(username: str, name: str, password: str) -> dict[str, str]:
-    key = username.strip().casefold()
+    key = username.strip()
     clean_name = " ".join(name.split())
     if not clean_name:
         raise HTTPException(400, "Vui lòng nhập tên hiển thị")
@@ -1367,11 +1370,12 @@ def create_user_account(username: str, name: str, password: str) -> dict[str, st
 
 
 def find_user_account(username: str) -> Optional[dict[str, str]]:
-    key = username.strip().casefold()
+    key = username.strip()
     if FIRESTORE is not None:
         account = FIRESTORE.collection("users").document(key).get()
         if account.exists:
-            return account.to_dict()
+            data = account.to_dict()
+            return data if data.get("username") == key else None
         # Existing accounts created before schema v2 remain sign-in compatible.
         snapshot = FIRESTORE.collection("app_meta").document("auth").collection("users").document(key).get()
         return snapshot.to_dict() if snapshot.exists else None
@@ -1381,7 +1385,7 @@ def find_user_account(username: str) -> Optional[dict[str, str]]:
 
 
 def authenticate_account(username: str, password: str) -> dict[str, str]:
-    key = username.strip().casefold()
+    key = username.strip()
     demo = DEMO_ACCOUNTS.get(key)
     if demo and hmac.compare_digest(password, demo["password"]):
         return {"user_id": demo["user_id"], "role": demo["role"], "name": demo["name"]}
@@ -1564,7 +1568,7 @@ def login(data: LoginIn):
 
 @app.post("/api/auth/register")
 def register(data: RegisterIn):
-    key = data.username.strip().casefold()
+    key = data.username.strip()
     if key in DEMO_ACCOUNTS:
         raise HTTPException(409, "Tên tài khoản này đã được dành cho tài khoản demo")
     account = create_user_account(key, data.name, data.password)
@@ -1945,6 +1949,8 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
             if room_snapshot is None or not room_snapshot.exists:
                 raise HTTPException(404, "Không tìm thấy phòng")
             if reauthorize_active_booking:
+                if row.get("requires_rescan"):
+                    transaction.update(booking_ref, {"requires_rescan": False})
                 return row
             event_at = now()
             transaction.update(booking_ref, {"status": "CHECKED_IN"})
@@ -1988,6 +1994,7 @@ def _validate_qr(data: QRIn, identity: dict[str, str], activate_devices: bool):
         if now() >= parse_dt(row["end"]):
             raise HTTPException(403, "Đã quá thời gian check-in")
         if reauthorize_active_booking:
+            c.execute("UPDATE bookings SET requires_rescan=0 WHERE id=?", (row["id"],))
             control_mask = booking_control_mask(dict(row))
             return {"ok": True, "booking_id": row["id"], "status": "CHECKED_IN", "control_mask": control_mask,
                     "seconds_until_end": seconds_until_booking_end(dict(row)),
@@ -2119,51 +2126,62 @@ def iot_room_state(data: IoTStateIn, x_device_key: Optional[str] = Header(defaul
     if now() > parse_dt(payload.get("exp", "")):
         raise HTTPException(403, "QR đã hết hạn")
     booking_id = str(payload.get("booking_id", ""))
-    if FIRESTORE is not None:
-        _, booking_snapshot = firestore_qr_booking_ref(booking_id)
-        if not booking_snapshot.exists:
-            raise HTTPException(404, "Không tìm thấy booking")
-        booking = booking_snapshot.to_dict() or {}
+    def changes_for(booking):
         if now() >= parse_dt(booking["end"]):
             raise HTTPException(409, "Booking đã hết giờ")
         if booking.get("status") != "CHECKED_IN":
             raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
-        try:
-            room_id = int(booking["room_id"])
-        except (KeyError, TypeError, ValueError):
-            raise HTTPException(400, "Booking không có mã phòng hợp lệ")
-        room_snapshot = FIRESTORE.collection("rooms").document(str(room_id)).get()
-        if not room_snapshot.exists:
-            raise HTTPException(404, "Không tìm thấy phòng")
-        room = room_snapshot.to_dict() or {}
-    else:
-        with db() as connection:
-            booking_row = connection.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
-            if not booking_row:
-                raise HTTPException(404, "Không tìm thấy booking")
-            booking = dict(booking_row)
-            if now() >= parse_dt(booking["end"]):
-                raise HTTPException(409, "Booking đã hết giờ")
-            if booking.get("status") != "CHECKED_IN":
-                raise HTTPException(409, "Booking chưa check-in hoặc đã kết thúc")
-            room_row = connection.execute("SELECT * FROM rooms WHERE id=?", (booking["room_id"],)).fetchone()
-            if not room_row:
-                raise HTTPException(404, "Không tìm thấy phòng")
-            room = dict(room_row)
-        room_id = int(booking["room_id"])
+        if data.require_rescan:
+            return 0, dict(light_on=False, fan_on=False, speaker_on=False, occupied=False)
+        if booking.get("requires_rescan"):
+            raise HTTPException(409, "Vui lòng quét lại QR")
+        mask = booking_control_mask(booking)
+        return mask, {column: bool(data.button_state & bit)
+                      for bit, column in ((1, "light_on"), (2, "fan_on"), (4, "speaker_on"))
+                      if bit & data.button_mask & mask}
 
-    control_mask = booking_control_mask(booking)
-    changes = {column: bool(data.button_state & bit)
-               for bit, column in ((1, "light_on"), (2, "fan_on"), (4, "speaker_on"))
-               if bit & data.button_mask & control_mask}
-    if changes:
-        if FIRESTORE is not None:
-            fs_update_room(room_id, changes)
-        else:
-            with db() as connection:
+    if FIRESTORE is not None:
+        booking_ref, _ = firestore_qr_booking_ref(booking_id)
+
+        @firestore.transactional
+        def sync(transaction):
+            snapshot = fs_transaction_get_one(transaction, booking_ref)
+            if not snapshot or not snapshot.exists:
+                raise HTTPException(404, "Không tìm thấy booking")
+            booking = snapshot.to_dict()
+            mask, updates = changes_for(booking)
+            room_id = int(booking["room_id"])
+            ref = FIRESTORE.collection("rooms").document(str(room_id))
+            snapshot = fs_transaction_get_one(transaction, ref)
+            if not snapshot or not snapshot.exists:
+                raise HTTPException(404, "Không tìm thấy phòng")
+            if data.require_rescan:
+                transaction.update(booking_ref, {"requires_rescan": True})
+            if updates:
+                transaction.update(ref, updates)
+            return room_id, mask, {**snapshot.to_dict(), **updates}, bool(updates)
+
+        room_id, control_mask, room, changed = sync(FIRESTORE.transaction())
+        if changed:
+            invalidate_fs_room_cache()
+    else:
+        with db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Không tìm thấy booking")
+            room_id = row["room_id"]
+            control_mask, changes = changes_for(dict(row))
+            row = c.execute("SELECT * FROM rooms WHERE id=?", (room_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Không tìm thấy phòng")
+            if data.require_rescan:
+                c.execute("UPDATE bookings SET requires_rescan=1 WHERE id=?", (booking_id,))
+            if changes:
                 assignments = ", ".join(f"{col}=?" for col in changes)
-                connection.execute(f"UPDATE rooms SET {assignments} WHERE id=?", (*changes.values(), room_id))
-        room.update(changes)
+                c.execute(f"UPDATE rooms SET {assignments} WHERE id=?", (*changes.values(), room_id))
+            room = {**dict(row), **changes}
+            c.commit()
     state_mask = (
         (1 if room.get("light_on") else 0)
         | (2 if room.get("fan_on") else 0)
@@ -2183,7 +2201,22 @@ def qr_image(token: str):
 
 
 @app.post("/api/iot/telemetry")
-def telemetry(data: TelemetryIn):
+def telemetry(data: TelemetryIn, x_device_key: Optional[str] = Header(default=None)):
+    expected_key = os.getenv("IOT_DEVICE_KEY", "").strip()
+    if not expected_key:
+        raise HTTPException(503, "Backend chưa cấu hình IOT_DEVICE_KEY")
+    if not x_device_key or not hmac.compare_digest(x_device_key.encode(), expected_key.encode()):
+        raise HTTPException(401, "Thiết bị chưa được xác thực")
+    return record_telemetry(data, actor="http-controller")
+
+
+@app.post("/api/admin/telemetry/simulate")
+def simulate_telemetry(data: TelemetryIn, identity: dict[str, str] = Depends(current_user)):
+    require_admin(identity["role"])
+    return record_telemetry(data, actor=identity["user_id"])
+
+
+def record_telemetry(data: TelemetryIn, *, actor: str):
     if FIRESTORE is not None:
         room = fs_room(data.room_id)
         if not room:
@@ -2204,7 +2237,7 @@ def telemetry(data: TelemetryIn):
         if changed_devices:
             fs_write_device_logs(data.room_id, changed_devices, "STATE_CHANGED")
         if changed_devices or bool(room.get("online", True)) != data.online or bool(room.get("occupied", False)) != data.occupied:
-            fs_add_audit("http-controller", "TELEMETRY", "room=%s; occupied=%s; online=%s; devices=%s" % (data.room_id, data.occupied, data.online, json.dumps(devices)))
+            fs_add_audit(actor, "TELEMETRY", "room=%s; occupied=%s; online=%s; devices=%s" % (data.room_id, data.occupied, data.online, json.dumps(devices)))
         if not data.occupied:
             for booking in fs_bookings(room_id=data.room_id):
                 if booking.get("status") == "CHECKED_IN" and booking.get("end", "") <= stamp(now()):
@@ -2225,7 +2258,7 @@ def telemetry(data: TelemetryIn):
             values.append(int(state))
         values.append(data.room_id)
         c.execute("UPDATE rooms SET " + ",".join(assignments) + " WHERE id=?", values)
-        c.execute("INSERT INTO audit(actor,action,detail,at) VALUES(?,?,?,?)", ("http-controller", "TELEMETRY", f"room={data.room_id}; occupied={data.occupied}; online={data.online}; devices={json.dumps(devices)}", stamp(now())))
+        audit(c, actor, "TELEMETRY", f"room={data.room_id}; occupied={data.occupied}; online={data.online}; devices={json.dumps(devices)}")
         if not data.occupied:
             c.execute("UPDATE bookings SET status='COMPLETED' WHERE room_id=? AND status='CHECKED_IN' AND end<=?", (data.room_id, stamp(now())))
         return {"ok": True, "room_id": data.room_id, "online": data.online, "occupied": data.occupied, "devices": devices, "transport": "http-simulation"}
@@ -2243,6 +2276,8 @@ def remote_booking(booking_id: str, identity: dict[str, str]):
         raise HTTPException(403, "Remote chỉ dành cho người đặt phòng")
     if booking["status"] != "CHECKED_IN" or not (parse_dt(booking["start"]) <= now() < parse_dt(booking["end"])):
         raise HTTPException(409, "Remote chỉ hoạt động sau check-in và trong giờ thuê")
+    if booking.get("requires_rescan"):
+        raise HTTPException(409, "Phòng đã trống, vui lòng quét lại QR")
     mask = booking_control_mask(booking)
     permitted = [key for bit, key in enumerate(("lamp", "fan", "speaker")) if mask & (1 << bit)]
     return booking["room_id"], permitted
@@ -2266,7 +2301,7 @@ def remote_command(booking_id: str, data: DeviceCommandIn, identity: dict[str, s
     room_id, permitted = remote_booking(booking_id, identity)
     if set(data.devices) - set(permitted):
         raise HTTPException(403, "Tiện ích này chưa được đặt")
-    return send_device_command(room_id, data, identity["user_id"], "BOOKING_REMOTE")
+    return send_device_command(room_id, data, identity["user_id"], "BOOKING_REMOTE", booking_id)
 
 
 @app.post("/api/rooms/{room_id}/remote")
@@ -2291,7 +2326,11 @@ def room_remote_command(room_id: int, data: DeviceCommandIn, identity: dict[str,
     raise HTTPException(403, "Bạn không có lượt thuê phòng này trong khung giờ hiện tại.")
 
 
-def send_device_command(room_id: int, data: DeviceCommandIn, actor: str, event_type: str):
+def send_device_command(room_id: int, data: DeviceCommandIn, actor: str, event_type: str, booking_id: Optional[str] = None):
+    def check_remote_access(row):
+        if not row or row["status"] != "CHECKED_IN" or row.get("requires_rescan") or now() >= parse_dt(row["end"]):
+            raise HTTPException(409, "Hãy kiểm tra giờ thuê và quét lại QR")
+
     if not data.devices or set(data.devices) - set(DEVICE_COLUMNS):
         raise HTTPException(400, "Thiết bị hợp lệ: lamp, fan, speaker")
     if FIRESTORE is not None:
@@ -2309,21 +2348,38 @@ def send_device_command(room_id: int, data: DeviceCommandIn, actor: str, event_t
             disabled = c.execute("SELECT device FROM devices WHERE room_id=? AND device IN (%s) AND enabled=0" % placeholders, (room_id, *data.devices)).fetchall()
             if disabled:
                 raise HTTPException(409, "Thiết bị %s đang bị Admin vô hiệu hóa" % disabled[0]["device"])
-    transport = publish_room_command(room_id, data.devices)
     if FIRESTORE is not None:
         if not fs_room(room_id):
             raise HTTPException(404, "Không tìm thấy phòng")
         # Persist the requested state for HTTP-polling controllers as well as MQTT.
-        fs_update_room(room_id, {DEVICE_COLUMNS[key]: value for key, value in data.devices.items()})
+        changes = {DEVICE_COLUMNS[key]: value for key, value in data.devices.items()}
+        if booking_id:
+            @firestore.transactional
+            def update_remote(transaction):
+                ref = FIRESTORE.collection("bookings").document(booking_id)
+                snapshot = fs_transaction_get_one(transaction, ref)
+                check_remote_access(snapshot.to_dict() if snapshot and snapshot.exists else None)
+                transaction.update(FIRESTORE.collection("rooms").document(str(room_id)), changes)
+            update_remote(FIRESTORE.transaction())
+            invalidate_fs_room_cache()
+        else:
+            fs_update_room(room_id, changes)
+        transport = publish_room_command(room_id, data.devices)
         fs_write_device_logs(room_id, data.devices, event_type)
         fs_add_audit(actor, "DEVICE_COMMAND", "room=%s; %s" % (room_id, json.dumps(data.devices)))
         return {"ok": True, "room_id": room_id, "devices": data.devices, **transport}
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if booking_id:
+            row = c.execute("SELECT status, requires_rescan, end FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            check_remote_access(dict(row) if row else None)
         if not c.execute("SELECT id FROM rooms WHERE id=?", (room_id,)).fetchone():
             raise HTTPException(404, "Không tìm thấy phòng")
         assignments = [DEVICE_COLUMNS[key] + "=?" for key in data.devices]
         c.execute("UPDATE rooms SET " + ",".join(assignments) + " WHERE id=?", (*[int(v) for v in data.devices.values()], room_id))
         audit(c, actor, "DEVICE_COMMAND", "room=%s; %s" % (room_id, json.dumps(data.devices)))
+        c.commit()
+    transport = publish_room_command(room_id, data.devices)
     return {"ok": True, "room_id": room_id, "devices": data.devices, **transport}
 
 
@@ -2340,8 +2396,9 @@ def groq_chat_reply(message: str, identity: dict[str, str], session_id: str) -> 
     history = AI_CHAT.setdefault(cache_key, [])
     if len(history) > 16:
         del history[:-16]
+    reply_language = "English" if CHAT_REPLY_LANGUAGE.get() == "en" else "Vietnamese"
     system_prompt = (
-        "You are the friendly Smart Study Room assistant. Reply in the same language as the user's latest message. "
+        f"You are the Smart Study Room assistant. Reply in {reply_language}, including for short or informal messages. "
         "Keep answers direct, natural, and concise. You may answer questions beyond canned patterns, but never invent room prices, availability, bookings, or system policies. "
         "The application handles room lookup, prices, booking, cancellation, and booking steps using live data; never claim that you created or cancelled a booking. "
         "If a question requires private system data that was not provided, say so and direct the user to the relevant page feature. "
@@ -2500,11 +2557,11 @@ def groq_parse_booking_request(message: str, rooms: list[dict[str, Any]]) -> Opt
     return parsed if isinstance(parsed, dict) else None
 
 
-def _logged_chat_reply(payload: dict, source: str = "local") -> dict:
+def _logged_chat_reply(payload: dict, source: str = "local", *, localized: bool = False) -> dict:
     model = f" model={GROQ_MODEL}" if source == "groq" else ""
     print(f"CHAT_REPLY source={source}{model}", flush=True)
     user_message = CHAT_REQUEST_MESSAGE.get()
-    if source != "groq" and isinstance(payload.get("reply"), str) and CHAT_REPLY_LANGUAGE.get() == "en":
+    if source != "groq" and not localized and isinstance(payload.get("reply"), str) and CHAT_REPLY_LANGUAGE.get() == "en":
         reply = payload["reply"]
         english_fallbacks = {
             "Chào bạn! 👋 Mình có thể giới thiệu phòng, báo giá hoặc giúp bạn tìm phòng phù hợp. Bạn muốn xem dịch vụ, loại phòng, bảng giá hay bắt đầu đặt phòng?": "Hi! 👋 I can introduce the rooms, share prices, or help you find a suitable room. Would you like to see the services, room types, prices, or start a booking?",
@@ -2515,12 +2572,11 @@ def _logged_chat_reply(payload: dict, source: str = "local") -> dict:
             "Bạn muốn sử dụng phòng trong bao lâu? Chọn 1–2 phút để test hoặc các mức nguyên tiếng.": "How long would you like to use the room? Choose 1–2 minutes for testing or a whole number of hours.",
         }
         try:
-            translated = groq_translate_chat_reply(user_message or "", reply, "English")
+            translated = english_fallbacks.get(reply) or groq_translate_chat_reply(user_message or "", reply, "English")
             if translated:
                 payload["reply"] = translated
-                print("CHAT_TRANSLATION source=groq target=en", flush=True)
-            elif reply in english_fallbacks:
-                payload["reply"] = english_fallbacks[reply]
+                if reply not in english_fallbacks:
+                    print("CHAT_TRANSLATION source=groq target=en", flush=True)
         except Exception as exc:
             detail = ""
             if hasattr(exc, "read"):
@@ -2531,8 +2587,6 @@ def _logged_chat_reply(payload: dict, source: str = "local") -> dict:
             print("Groq translation unavailable (%s): %s%s" % (
                 type(exc).__name__, str(exc), ("; response=" + detail) if detail else ""
             ), flush=True)
-            if reply in english_fallbacks:
-                payload["reply"] = english_fallbacks[reply]
     CHAT_REQUEST_MESSAGE.set(None)
     CHAT_REPLY_LANGUAGE.set("vi")
     return payload
@@ -2544,12 +2598,19 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     CHAT_REQUEST_MESSAGE.set(message)
     state = CHAT.setdefault(identity["user_id"] + ":" + data.session_id, {})
     booking_policy = get_booking_policy()
-    normalized = message.casefold()
+    slang = {"dc": "được", "đc": "được", "duoc": "được", "ko": "không", "k": "không",
+             "kh": "không", "hok": "không", "khong": "không", "r": "rồi", "ng": "người"}
+    normalized = re.sub(
+        r"\b(?:" + "|".join(slang) + r")\b|(?<=\d)ng\b",
+        lambda match: slang[match.group()],
+        message.strip().casefold(),
+    )
+    short_reply = normalized.strip(" .!?,;")
     vietnamese_signal = bool(
         re.search(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửựỳýỷỹỵ]", normalized)
         or re.search(r"\b(xin|chao|ban|minh|toi|phong|dat|can|muon|ngay|gio|quat|den|loa|nguoi|hom|mai|tien|ich)\b", normalized)
     )
-    english_signal = bool(re.search(r"\b(?:i|want|need|room|people|person|guest|fan|light|lamp|speaker|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|am|pm|hour|hours|hr|hrs|min|mins|minute|minutes|recommend|suggest|which|what|please|book|thanks|hello|hi|yes|no|four|one|two|three|five|six|seven|eight|nine|ten)\b", normalized))
+    english_signal = bool(re.search(r"\b(?:i|want|need|room|rooms|people|person|guest|fan|light|lamp|speaker|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|recommend|suggest|which|what|who|how|why|please|book|thanks|hello|hi|others|alternative|alternatives|four|one|two|three|five|six|seven|eight|nine|ten)\b", normalized))
     if vietnamese_signal:
         state["language"] = "vi"
     elif english_signal:
@@ -2557,6 +2618,24 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     elif not state.get("language"):
         state["language"] = "vi"
     CHAT_REPLY_LANGUAGE.set(state.get("language", "vi"))
+    english = state["language"] == "en"
+    active_flow = bool(state.get("local_booking_flow"))
+    alternative_request = bool(re.search(
+        r"\b(?:(?:phòng|phong|lựa chọn|lua chon|phương án|option)(?: nào| nao)? (?:khác|khac)|"
+        r"(?:thêm|them) (?:phòng|phong|option|lựa chọn)|còn phòng nào|khác nữa|"
+        r"other (?:rooms?|options?)|more (?:rooms?|options?)|alternatives?|show me more|something else|anything else)\b",
+        normalized,
+    )) or (active_flow and short_reply in {"khác", "khac", "thêm", "them", "others"})
+    recommendation_request = bool(re.search(
+        r"\b(?:recommend(?:ed|ation)?|suggest|best room|which room|which one|what room|"
+        r"phòng nào.*(?:nên|hợp|tối ưu|rẻ|tốt)|phong nao.*(?:toi uu|re|tot)|"
+        r"gợi ý.*phòng|đề xuất.*phòng|tối ưu nhất|rẻ nhất)\b",
+        normalized,
+    ))
+    accept_room = short_reply in {
+        "ok", "okay", "được", "được rồi", "được nhé", "dạ", "vâng", "ừ", "yes", "chọn phòng đó",
+        "lấy phòng đó", "phòng đó", "chốt phòng đó", "that one", "this one", "sounds good",
+    }
     english_numbers = {
         "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
         "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
@@ -2578,6 +2657,12 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     )
     english_single_time = re.search(
         rf"\b(?P<h>\d{{1,2}})(?::(?P<m>\d{{2}}))?\s*(?P<p>{english_period})(?!\w)", normalized
+    )
+    duration_match = re.search(
+        r"\b(?:(\d+(?:[.,]\d+)?)\s*(?:tiếng|tieng|giờ|hours?|hrs?)\b"
+        r"(?:\s*(?:(?:và|and)\s*)?(\d+)\s*(?:phút|phut|minutes?|mins?|min|p)\b)?"
+        r"|(\d+)\s*(?:phút|phut|minutes?|mins?|min|p)\b)",
+        normalized,
     )
 
     def normalize_english_period(value: str) -> str:
@@ -2606,39 +2691,33 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     requested_amenities = set(state.get("amenities", []))
     recognized_amenity = False
     for amenity, aliases in amenity_aliases.items():
-        if any(alias in normalized for alias in aliases):
+        if any(re.search(r"\b" + re.escape(alias) + r"\b", normalized) for alias in aliases):
             requested_amenities.add(amenity)
             recognized_amenity = True
     if requested_amenities:
         state["amenities"] = sorted(requested_amenities)
-    skip_amenities = bool(re.search(r"\b(?:none|no|skip|neither|không|khong|không cần|khong can|bỏ qua|bo qua|không dùng|khong dung|no amenities)\b", normalized))
-    if state.get("awaiting_amenities"):
-        if skip_amenities:
-            state.pop("amenities", None)
-            state.pop("awaiting_amenities", None)
-            state["amenities_step_done"] = True
-        elif recognized_amenity:
-            state.pop("awaiting_amenities", None)
-            state["amenities_step_done"] = True
-        else:
-            prompt = ("Would you like any room amenities? Reply with fan, light, speaker, or none."
-                      if state.get("language") == "en" else
-                      "Bạn muốn dùng tiện ích nào? Hãy nhắn đèn, quạt, loa hoặc ‘không cần’. ")
-            return _logged_chat_reply({"reply": prompt, "needs": ["amenities"]})
+    skip_amenities = bool(re.fullmatch(
+        r"(?:none|no|skip|neither|no amenities|không(?: (?:cần|can|dùng|dung))?"
+        r"(?: (?:tiện ích(?: gì)?|gì))?|bỏ qua|bo qua)(?: (?:nhé|nha|ạ|thanks))?",
+        short_reply,
+    ))
     room_aliases = {"lab": ("lab", "phòng thí nghiệm"), "thảo luận": ("thảo luận", "thao luan"),
                     "nhóm": ("phòng nhóm", "phòng cho nhóm"), "học": ("phòng học",)}
     room_filter = state.get("room_filter")
-    code_match = re.search(r"\b([a-d]\d{3})\b", normalized)
+    previous_room_id = state.get("room_id") or state.get("recommended_room_id")
+    code_match = re.search(r"\b([a-z]\d{3})\b", normalized)
     detected_filter = code_match.group(1).upper() if code_match else None
+    if not detected_filter:
+        selection = re.sub(r"^(?:chọn|lấy|choose|pick)\s+", "", short_reply)
+        matched = next((room for room in available_rooms if room["name"].casefold() == selection), None)
+        if matched:
+            detected_filter = matched["name"]
     if not detected_filter:
         for key, aliases in room_aliases.items():
             if any(alias in normalized for alias in aliases):
                 detected_filter = key
                 break
-    if detected_filter:
-        room_filter = detected_filter
-        state["room_filter"] = room_filter
-    else:
+    if not detected_filter:
         # Map casual English room labels such as "study room A" to a real
         # room code in the database (for example A101); never invent rooms.
         casual_room = re.search(r"\b(?:study|group|meeting|lab)\s+room\s+([a-d])\b|\broom\s+([a-d])\b", normalized)
@@ -2646,9 +2725,29 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             letter = next(group for group in casual_room.groups() if group)
             matched = next((room for room in available_rooms if re.search(r"\b" + re.escape(letter) + r"\d{3}\b", room.get("name", ""), re.I)), None)
             if matched:
-                room_filter = matched.get("name")
-                state["room_filter"] = room_filter
-                detected_filter = room_filter
+                detected_filter = matched["name"]
+    if not detected_filter and accept_room and not room_filter and not alternative_request:
+        suggested = next(
+            (room for room in available_rooms if room["id"] == state.get("offered_room_id")),
+            None,
+        )
+        if suggested:
+            detected_filter = suggested["name"]
+    if active_flow and (alternative_request or recommendation_request) and not detected_filter:
+        for key in ("room_filter", "room_id", "pending_confirm", "awaiting_amenities", "amenities_step_done"):
+            state.pop(key, None)
+        room_filter = None
+    if detected_filter:
+        if room_filter and detected_filter.casefold() not in room_filter.casefold():
+            for key in ("pending_confirm", "awaiting_amenities", "amenities_step_done"):
+                state.pop(key, None)
+        room_filter = detected_filter
+        state["room_filter"] = room_filter
+    if state.get("awaiting_amenities") and (skip_amenities or recognized_amenity):
+        if skip_amenities:
+            state.pop("amenities", None)
+        state.pop("awaiting_amenities", None)
+        state["amenities_step_done"] = True
 
     # Default Vietnamese booking patterns below continue to use deterministic
     # local parsing. Send less structured / natural-language room requests to
@@ -2659,15 +2758,23 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         or re.search(r"\broom\b.{0,100}\b(?:for\s+\w+\s+(?:people|persons|guests)|from\s+\d|this\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b", normalized)
         or re.search(r"\b(?:mình|tôi|em|anh|chị)?\s*(?:muốn|cần|đặt|tìm|thuê)\b.{0,120}\bphòng\b", normalized)
     )
+    people_match = re.search(r"\b(\d{1,2})\s*(?:người|nguoi|pax|people|persons?|guests?)\b", normalized)
+    simple_booking_request = bool(re.fullmatch(
+        r"(?:(?:t|mình|tôi|em)\s+)?(?:(?:muốn|cần)\s+)?(?:đặt|tìm|thuê)\s+(?:một\s+|1\s+)?phòng"
+        r"(?:\s+(?:cho\s+)?\d{1,2}\s*(?:người|nguoi))?"
+        r"|(?:i\s+(?:want|need)\s+to\s+)?(?:book|find|reserve)\s+(?:a\s+|one\s+|1\s+)?room"
+        r"(?:\s+for\s+\d{1,2}\s+(?:people|persons?|guests?))?",
+        short_reply,
+    ))
+    if simple_booking_request:
+        state["local_booking_flow"] = True
     groq_booking_slots = None
-    if natural_booking_hint:
+    if natural_booking_hint and not simple_booking_request and not alternative_request and not recommendation_request:
         # Keep the deterministic multi-turn booking flow active even if Groq's
         # extractor misses the intent on the opening message. Later replies
         # such as "four", "21/10", or "2pm to 4pm" are booking slots, not new
         # free-form questions for the general chat model.
         state["local_booking_flow"] = True
-        if not os.getenv("GROQ_API_KEY", "").strip():
-            return _logged_chat_reply({"reply": "Để hiểu yêu cầu đặt phòng tự nhiên này, app cần GROQ_API_KEY. Hãy cấu hình key rồi khởi động lại server."})
         try:
             groq_booking_slots = groq_parse_booking_request(message, available_rooms)
         except Exception as exc:
@@ -2680,15 +2787,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             print("Groq booking parser unavailable (%s): %s%s" % (
                 type(exc).__name__, str(exc), ("; response=" + detail) if detail else ""
             ), flush=True)
-            status = getattr(exc, "code", None)
-            error_hint = f"Groq trả HTTP {status}. " if status else ""
-            return _logged_chat_reply({"reply": error_hint + "Mình chưa phân tích được yêu cầu đặt phòng. Hãy xem log terminal để biết chi tiết, hoặc gửi lại số người, ngày, giờ và tiện ích cần dùng nhé."})
-
-        if not isinstance(groq_booking_slots, dict):
-            print("Groq booking parser returned empty or invalid JSON", flush=True)
-            return _logged_chat_reply({"reply": "Groq chưa trả được dữ liệu đặt phòng theo định dạng cần thiết. Hãy gửi lại yêu cầu hoặc nhập số người, ngày, giờ và tiện ích thành từng tin nhắn nhé."})
-
-        if groq_booking_slots and str(groq_booking_slots.get("intent", "")).casefold() == "book_room":
+        if isinstance(groq_booking_slots, dict) and str(groq_booking_slots.get("intent", "")).casefold() == "book_room":
             state["local_booking_flow"] = True
             people_value = groq_booking_slots.get("people")
             if isinstance(people_value, int) and not isinstance(people_value, bool) and 1 <= people_value <= 100:
@@ -2800,7 +2899,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         lines = [f"• {r['name']}: {r['hourly_rate']:,}₫/giờ · tối đa {r['capacity']} người" for r in rows]
         return _logged_chat_reply({"reply": "Giá phòng hiện tại (theo cấu hình hệ thống):\n" + "\n".join(lines) + "\nBạn muốn mình tìm phòng còn trống vào ngày, giờ và thời lượng nào?"})
     # Informational room questions use the database as the source of truth.
-    if re.search(r"(các loại|loại.*phòng|phòng.*loại nào|có.*phòng.*(?:gì|nào)|giới thiệu.*phòng|thông tin.*phòng|danh sách phòng|phòng.*(?:tiện nghi|sức chứa))", normalized):
+    if not (state.get("local_booking_flow") and (alternative_request or recommendation_request)) and re.search(r"(các loại|loại.*phòng|phòng.*loại nào|có.*phòng.*(?:gì|nào)|giới thiệu.*phòng|thông tin.*phòng|danh sách phòng|phòng.*(?:tiện nghi|sức chứa))", normalized):
         state.pop("pending_confirm", None)
         if FIRESTORE is not None:
             rows = sorted(fs_rooms(), key=lambda room: room.get("capacity", 0))
@@ -2810,48 +2909,33 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             rows = [sqlite_room(row) for row in c.execute("SELECT * FROM rooms ORDER BY capacity").fetchall()]
         descriptions = [f"• {r['name']}: tối đa {r['capacity']} người; có {', '.join(r.get('amenities', [])) or 'thiết bị chưa cấu hình'}; {r['hourly_rate']:,}₫/giờ" for r in rows]
         return _logged_chat_reply({"reply": "Hiện có các phòng sau (thông tin lấy từ hệ thống):\n" + "\n".join(descriptions) + "\nBạn muốn đặt phòng nào? Hãy cho mình biết số người, ngày, giờ bắt đầu và thời lượng."})
-    recommendation_request = bool(re.search(r"\b(?:recommend(?:ed|ation)?|suggest|best room|which room|what room|which one|which)\b|(?:phòng nào.*(?:nên|hợp)|gợi ý.*phòng|đề xuất.*phòng)", normalized))
-    if recommendation_request and not detected_filter:
-        # A general recommendation request means compare all matching rooms,
-        # even if an earlier AI turn guessed a particular room name.
-        room_filter = None
-        state.pop("room_filter", None)
     # Known answers and slot-based booking stay local. Groq generates answers
     # only for unrecognized free-form questions.
     has_booking_slot = bool(
-        re.search(r"\b\d{1,2}\s*(?:người|nguoi|pax)\b", normalized)
+        people_match
         or re.search(r"\b(?:hôm nay|hom nay|ngày mai|ngay mai|mai|ngày kia|ngay kia|mốt|mot|20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]20\d{2})?|thứ\s*[2-7]|chủ nhật)\b", normalized)
         or re.search(r"\b\d{1,2}\s*(?:h|:)\s*\d{0,2}\b", normalized)
         or time_range_match
-        or re.search(r"\d+(?:[.,]\d+)?\s*(?:tiếng|giờ|hours?|hrs?|phút|phut|minutes?|mins?|min)\b", normalized)
+        or duration_match
         or (state.get("local_booking_flow") and english_number_value is not None)
         or (state.get("local_booking_flow") and english_time_range)
         or (state.get("local_booking_flow") and english_single_time)
         or (state.get("local_booking_flow") and skip_amenities)
         or (state.get("local_booking_flow") and re.search(r"\b(?:(?:this|next)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\b", normalized))
-        or (state.get("local_booking_flow") and any(alias in normalized for aliases in amenity_aliases.values() for alias in aliases))
+        or (state.get("local_booking_flow") and recognized_amenity)
+        or recommendation_request or alternative_request
         or (groq_booking_slots and str(groq_booking_slots.get("intent", "")).casefold() == "book_room")
     )
     date_reference = bool(re.search(r"\b(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-](?:20)?\d{2})?)\b", normalized))
     is_general_question = bool(
         (re.search(r"(?<!\w)\d+(?:[.,]\d+)?\s*(?:\+|-|\*|/|×|÷)\s*\d+(?:[.,]\d+)?(?!\w)", normalized) and not date_reference)
-        or re.search(r"\b(?:bằng mấy|bằng bao nhiêu|là ai|là gì|tại sao|vì sao|giới thiệu bản thân|giải thích|tính giúp|tính toán)\b", normalized)
+        or (not has_booking_slot and re.search(
+            r"\b(?:bằng mấy|bằng bao nhiêu|là ai|là gì|giới thiệu bản thân|tính giúp|tính toán)\b"
+            r"|^(?:who is|what is|how does|tell me about|giải thích)\b",
+            normalized,
+        ))
     )
-    is_booking_reply = bool(
-        re.fullmatch(r"\s*\d{1,2}\s*(?:(?:người|nguoi|pax))?\s*", normalized)
-        or re.search(r"\b(?:xác nhận|đồng ý|confirm|đặt phòng|booking|book it|make the booking|go ahead|yeah|yep|hủy|huy|bắt đầu đặt phòng|tìm phòng|đổi giờ|đổi ngày)\b", normalized)
-        or detected_filter
-        or any(alias in normalized for aliases in amenity_aliases.values() for alias in aliases)
-        or (state.get("local_booking_flow") and skip_amenities)
-        or re.fullmatch(r"\s*(?:ok|okay|được|dạ|vâng|ừ|rồi|yes|no)\s*[!.]*\s*", normalized)
-        or (state.get("local_booking_flow") and english_number_value is not None)
-        or (state.get("local_booking_flow") and (english_time_range or english_single_time))
-        or (state.get("local_booking_flow") and recommendation_request)
-        or (state.get("local_booking_flow") and re.search(r"\b(?:i already told you|i already tell you|i told you|as i said|that is what i said|you already asked|đã nói rồi|mình nói rồi|tôi nói rồi)\b", normalized))
-    )
-    should_ask_groq = (is_general_question or not has_booking_slot) and (
-        not state.get("local_booking_flow") or is_general_question or not is_booking_reply
-    )
+    should_ask_groq = is_general_question or (not has_booking_slot and not state.get("local_booking_flow") and not detected_filter)
     if should_ask_groq and is_general_question and not os.getenv("GROQ_API_KEY", "").strip():
         return _logged_chat_reply({"reply": "Câu này cần Groq để trả lời, nhưng app chưa nhận được GROQ_API_KEY. Hãy cấu hình key rồi khởi động lại server."})
     if os.getenv("GROQ_API_KEY", "").strip() and should_ask_groq:
@@ -2873,10 +2957,9 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             if is_general_question:
                 return _logged_chat_reply({"reply": "Mình chưa kết nối được Groq để trả lời câu này. Bạn thử gửi lại sau nhé."})
 
-    if has_booking_slot:
+    if has_booking_slot or detected_filter:
         state["local_booking_flow"] = True
 
-    people_match = re.search(r"\b(\d{1,2})\s*(?:người|nguoi|pax)\b", normalized)
     if not people_match and state.get("local_booking_flow") and not state.get("people"):
         people_match = re.fullmatch(r"\s*(\d{1,2})\s*", normalized)
     if people_match:
@@ -2922,11 +3005,15 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             elif re.search(r"\btomorrow\b", normalized):
                 requested_date = local_today + timedelta(days=1)
         except ValueError:
-            return _logged_chat_reply({"reply": "Ngày bạn nhập không hợp lệ. Hãy ghi ngày/tháng/năm, ví dụ 05/10/2026.", "needs": ["date"]})
+            reply = ("That date is invalid. Enter it as day/month/year, such as 05/10/2026." if english else
+                     "Ngày bạn nhập không hợp lệ. Hãy ghi ngày/tháng/năm, ví dụ 05/10/2026.")
+            return _logged_chat_reply({"reply": reply, "needs": ["date"]}, localized=True)
     if requested_date:
         if requested_date < local_today:
             state.pop("date", None); state.pop("start", None); state.pop("end", None); state.pop("pending_confirm", None)
-            return _logged_chat_reply({"reply": "Ngày đó đã qua nên mình không thể tạo booking. Hãy chọn hôm nay hoặc một ngày trong tương lai.", "needs": ["date"]})
+            reply = ("That date has passed. Choose today or a future date." if english else
+                     "Ngày đó đã qua. Bạn chọn hôm nay hoặc một ngày trong tương lai nhé.")
+            return _logged_chat_reply({"reply": reply, "needs": ["date"]}, localized=True)
         state["date"] = requested_date.isoformat()
 
     if time_range_match:
@@ -2948,7 +3035,9 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             start_minutes = range_time_minutes("from_hour", "from_min", "from_period")
             end_minutes = range_time_minutes("to_hour", "to_min", "to_period")
         except ValueError:
-            return _logged_chat_reply({"reply": "Khoảng giờ chưa hợp lệ. Hãy nhập ví dụ: từ 14:00 tới 16:30.", "needs": ["time"]})
+            reply = ("That time range is invalid. Try 14:00 to 16:00." if english else
+                     "Khoảng giờ chưa hợp lệ. Bạn thử nhập từ 14:00 đến 16:00 nhé.")
+            return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
         if end_minutes <= start_minutes:
             end_minutes += 24 * 60
         duration_minutes = end_minutes - start_minutes
@@ -2957,7 +3046,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             reply = ("That time range doesn't match an available duration. Choose: " + booking_duration_labels(booking_policy, True) + "."
                      if state.get("language") == "en" else
                      "Khoảng giờ đó không khớp thời lượng cho phép. Hãy chọn: " + booking_duration_labels(booking_policy) + ".")
-            return _logged_chat_reply({"reply": reply, "needs": ["time", "duration"]})
+            return _logged_chat_reply({"reply": reply, "needs": ["time", "duration"]}, localized=True)
         state["time"] = f"{start_minutes // 60 % 24:02d}:{start_minutes % 60:02d}"
         state["duration_minutes"] = duration_minutes
 
@@ -2974,18 +3063,37 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             start_minutes = english_clock_minutes(english_time_range.group("sh"), english_time_range.group("sm"), normalize_english_period(english_time_range.group("sp")))
             end_minutes = english_clock_minutes(english_time_range.group("eh"), english_time_range.group("em"), normalize_english_period(english_time_range.group("ep")))
         except ValueError:
-            return _logged_chat_reply({"reply": "That time range is invalid. Please use a time such as 2pm to 4pm.", "needs": ["time"]})
+            reply = "That time range is invalid. Try 2pm to 4pm." if english else "Khoảng giờ chưa hợp lệ. Bạn thử nhập từ 14:00 đến 16:00 nhé."
+            return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
         if end_minutes <= start_minutes:
             end_minutes += 24 * 60
         state["time"] = f"{start_minutes // 60 % 24:02d}:{start_minutes % 60:02d}"
         state["duration_minutes"] = end_minutes - start_minutes
 
-    time_match = re.search(r"\b(?:lúc\s*)?(\d{1,2})\s*(?:h|:)(\d{2})?\b", normalized)
-    if time_match:
-        hour, minute = int(time_match.group(1)), int(time_match.group(2) or 0)
+    compact_hour_duration = (
+        re.fullmatch(r"(\d{1,2})\s*h(?:\s+(?:được không|ok))?", short_reply)
+        if state.get("time") and not state.get("duration_minutes") else None
+    )
+    time_match = re.search(
+        r"\b(?:lúc\s*)?(\d{1,2})\s*(?:h(\d{2})?|:(\d{2}))(?:\s*(sáng|trưa|chiều|tối))?\b"
+        r"|\blúc\s*(\d{1,2})\s*giờ\b",
+        normalized,
+    )
+    if time_match and not (time_range_match or english_time_range or english_single_time or compact_hour_duration):
+        hour = int(time_match.group(1) or time_match.group(5))
+        minute = int(time_match.group(2) or time_match.group(3) or 0)
+        period = time_match.group(4)
         if hour > 23 or minute > 59:
-            return _logged_chat_reply({"reply": "Giờ không hợp lệ. Hãy nhập giờ từ 00:00 đến 23:59.", "needs": ["time"]})
+            reply = ("Enter a valid time from 00:00 to 23:59." if english else
+                     "Giờ không hợp lệ. Hãy nhập giờ từ 00:00 đến 23:59.")
+            return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
+        if (period in ("chiều", "tối") and hour < 12) or (period == "trưa" and hour < 11):
+            hour += 12
+        elif period == "sáng" and hour == 12:
+            hour = 0
         state["time"] = f"{hour:02d}:{minute:02d}"
+        if duration_match and time_match.start() <= duration_match.start() < time_match.end():
+            duration_match = None
 
     if english_single_time and state.get("local_booking_flow") and not english_time_range:
         try:
@@ -2996,20 +3104,25 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             hour = hour % 12 + (12 if normalize_english_period(english_single_time.group("p")) == "pm" else 0)
             state["time"] = f"{hour:02d}:{minute:02d}"
         except ValueError:
-            return _logged_chat_reply({"reply": "That start time is invalid. Please send a time such as 2pm or 14:00.", "needs": ["time"]})
+            reply = "That start time is invalid. Try 2pm or 14:00." if english else "Giờ bắt đầu chưa hợp lệ. Bạn thử nhập 14:00 nhé."
+            return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
 
-    duration_match = re.search(r"(?:trong\s*)?(?:(\d+(?:[.,]\d+)?)\s*(tiếng|giờ|hours?|hrs?)(?:\s*(?:(?:và|and)\s*)?(\d+)\s*(?:phút|phut|minutes?|mins?))?|(\d+)\s*(phút|phut|minutes?|mins?|min|p)\b)", normalized)
-    if duration_match and not time_range_match:
-        if duration_match.group(1):
-            minutes = round(float(duration_match.group(1).replace(",", ".")) * 60) + int(duration_match.group(3) or 0)
+    if (duration_match or compact_hour_duration) and not (time_range_match or english_time_range):
+        if compact_hour_duration:
+            minutes = int(compact_hour_duration.group(1)) * 60
+        elif duration_match.group(1):
+            minutes = round(float(duration_match.group(1).replace(",", ".")) * 60) + int(duration_match.group(2) or 0)
         else:
-            minutes = int(duration_match.group(4))
+            minutes = int(duration_match.group(3))
         if minutes not in booking_policy["allowed_durations_minutes"]:
             state.pop("duration_minutes", None)
-            reply = ("Please choose one of these durations: " + booking_duration_labels(booking_policy, True) + "."
-                     if state.get("language") == "en" else
-                     "Bạn hãy chọn một thời lượng có sẵn: " + booking_duration_labels(booking_policy) + ".")
-            return _logged_chat_reply({"reply": reply, "needs": ["duration"]})
+            state.pop("pending_confirm", None)
+            state.pop("recommended_room_id", None)
+            state.pop("offered_room_id", None)
+            reply = (f"{minutes} minutes isn't available. Choose: " + booking_duration_labels(booking_policy, True) + "."
+                     if english else
+                     f"Hiện chưa có mức thuê {minutes} phút. Bạn chọn: " + booking_duration_labels(booking_policy) + ".")
+            return _logged_chat_reply({"reply": reply, "needs": ["duration"]}, localized=True)
         state["duration_minutes"] = minutes
 
     if not state.get("people"):
@@ -3025,22 +3138,24 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         reply = ("Please choose a start time on the hour or half hour, such as 10:00 AM or 10:30 AM."
                  if state.get("language") == "en" else
                  "Bạn chọn giờ bắt đầu ở phút 00 hoặc 30 nhé, ví dụ 10:00 hoặc 10:30.")
-        return _logged_chat_reply({"reply": reply, "needs": ["time"]})
+        return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
     if not state.get("duration_minutes"):
         reply = ("How long would you like to use the room? Choose: " + booking_duration_labels(booking_policy, True) + "."
                  if state.get("language") == "en" else
                  "Bạn muốn thuê phòng trong bao lâu? Hãy chọn: " + booking_duration_labels(booking_policy) + ".")
-        return _logged_chat_reply({"reply": reply, "needs": ["duration"]})
+        return _logged_chat_reply({"reply": reply, "needs": ["duration"]}, localized=True)
     if int(state["duration_minutes"]) not in booking_policy["allowed_durations_minutes"]:
         state.pop("duration_minutes", None)
         reply = ("Please choose one of these durations: " + booking_duration_labels(booking_policy, True) + "."
                  if state.get("language") == "en" else
                  "Bạn hãy chọn một thời lượng có sẵn: " + booking_duration_labels(booking_policy) + ".")
-        return _logged_chat_reply({"reply": reply, "needs": ["duration"]})
+        return _logged_chat_reply({"reply": reply, "needs": ["duration"]}, localized=True)
     start_local = datetime.combine(date.fromisoformat(state["date"]), start_clock.time(), tzinfo=VN_TZ)
     if start_local <= now().astimezone(VN_TZ):
         state.pop("time", None); state.pop("start", None); state.pop("end", None); state.pop("pending_confirm", None)
-        return _logged_chat_reply({"reply": "Giờ bắt đầu đó đã qua. Hãy chọn một giờ trong tương lai (hoặc đổi sang ngày khác).", "needs": ["time"]})
+        reply = ("That start time has passed. Choose a later time or another date." if english else
+                 "Giờ bắt đầu đó đã qua. Bạn chọn giờ muộn hơn hoặc đổi sang ngày khác nhé.")
+        return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
     state["start"] = start_local.astimezone(timezone.utc)
     state["end"] = state["start"] + timedelta(minutes=state["duration_minutes"])
     # Utilities are booking add-ons, not a prerequisite for room discovery.
@@ -3063,60 +3178,83 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         ]
 
         if not inventory:
-            reason = "Hiện hệ thống chưa có phòng nào được cấu hình."
+            reason = "There are no rooms configured yet." if english else "Hiện hệ thống chưa có phòng nào được cấu hình."
         elif not capacity_rooms:
             max_capacity = max(int(room.get("capacity", 0)) for room in inventory)
-            reason = f"Không có phòng đủ sức chứa {state['people']} người; phòng lớn nhất hiện chỉ có {max_capacity} chỗ."
+            reason = (f"No room fits {state['people']} people. The largest room seats {max_capacity}." if english else
+                      f"Không có phòng đủ chỗ cho {state['people']} người. Phòng lớn nhất hiện có {max_capacity} chỗ.")
         elif not amenity_rooms:
             available = sorted({
                 amenity for room in capacity_rooms for amenity in (room.get("amenities") or [])
             })
             suggestion = " Có thể bỏ bớt tiện ích hoặc chọn tiện ích đang có: " + ", ".join(available) + "." if available else " Các phòng đủ chỗ hiện chưa được gắn tiện ích nào."
-            reason = f"Không có phòng đủ chỗ đồng thời có đủ tiện ích {', '.join(required_amenities)}.{suggestion}"
+            reason = ("No room has enough seats and all the selected amenities. Try removing an amenity." if english else
+                      f"Không có phòng đủ chỗ đồng thời có đủ tiện ích {', '.join(required_amenities)}.{suggestion}")
         elif not matching_rooms:
             candidates = ", ".join(room.get("name", "Phòng") for room in amenity_rooms)
-            reason = f"Không có phòng tên/loại '{room_filter}' thỏa các yêu cầu này. Phòng phù hợp về sức chứa và tiện ích hiện có: {candidates}."
+            reason = (f"No room matching '{room_filter}' meets the request. Try another room." if english else
+                      f"Không có phòng tên/loại '{room_filter}' thỏa các yêu cầu này. Phòng phù hợp về sức chứa và tiện ích hiện có: {candidates}.")
         else:
             period_start = state["start"].astimezone(VN_TZ).strftime("%d/%m %H:%M")
             period_end = state["end"].astimezone(VN_TZ).strftime("%d/%m %H:%M")
             booked_names = ", ".join(room.get("name", "Phòng") for room in matching_rooms)
-            reason = f"Có {len(matching_rooms)} phòng đáp ứng sức chứa và tiện ích ({booked_names}), nhưng tất cả đã có booking trùng khung {period_start}–{period_end}. Hãy đổi ngày/giờ hoặc bỏ bớt tiện ích để tìm thêm lựa chọn."
-        return _logged_chat_reply({"reply": reason, "rooms": []})
-    # After all constraints are collected, show every available room that fits.
-    # A specific room code/name turns this into the single-room confirmation path.
+            reason = (f"All matching rooms are booked for {period_start}–{period_end}. Try a different time or date." if english else
+                      f"Có {len(matching_rooms)} phòng đáp ứng sức chứa và tiện ích ({booked_names}), nhưng tất cả đã có booking trùng khung {period_start}–{period_end}. Hãy đổi ngày/giờ hoặc bỏ bớt tiện ích để tìm thêm lựa chọn.")
+        return _logged_chat_reply({"reply": reason, "rooms": []}, localized=True)
+    choices.sort(key=lambda item: (int(item.get("hourly_rate", 0)), int(item.get("capacity", 0)), item["name"]))
+    duration_hours = (state["end"] - state["start"]).total_seconds() / 3600
     if not room_filter:
-        choices.sort(key=lambda item: (int(item.get("hourly_rate", 0)), int(item.get("capacity", 0))))
-        duration_hours = (state["end"] - state["start"]).total_seconds() / 3600
-        state["room_options"] = [item["id"] for item in choices]
         state.pop("pending_confirm", None)
-        if state.get("language") == "en":
-            lines = [f"• {item['name']} — up to {item['capacity']} people; room {round(item.get('hourly_rate', 0) * duration_hours):,} VND" for item in choices]
-            reply = (f"I found {len(choices)} available room(s) for {state['people']} people on "
-                     f"{state['start'].astimezone(VN_TZ):%d/%m/%Y}, {state['start'].astimezone(VN_TZ):%H:%M}–"
-                     f"{state['end'].astimezone(VN_TZ):%H:%M}:\n"
-                     + "\n".join(lines) + "\nReply with a room code (for example, D102) to continue.")
+        best_room = choices[0]
+        reference_id = best_room["id"]
+        if alternative_request:
+            exclude_id = previous_room_id if any(room["id"] == previous_room_id for room in choices) else None
+            reference_id = exclude_id or reference_id
+            shown_rooms = [room for room in choices if room["id"] != exclude_id]
+            if not shown_rooms:
+                reply = ("There are no other rooms available for this time and group size."
+                         if english else "Khung giờ và số người này hiện không có phòng phù hợp nào khác.")
+                return _logged_chat_reply({"reply": reply, "rooms": [], "needs": ["room"]}, localized=True)
+            title = "Available options for the same request" if english else "Các lựa chọn còn trống theo yêu cầu của bạn"
+            instruction = "Reply with the room code you prefer." if english else "Bạn nhắn mã phòng muốn chọn nhé."
         else:
-            lines = [f"• {item['name']} — tối đa {item['capacity']} người; tiền phòng {round(item.get('hourly_rate', 0) * duration_hours):,}₫" for item in choices]
-            reply = (f"Có {len(choices)} phòng còn trống cho {state['people']} người ngày "
-                     f"{state['start'].astimezone(VN_TZ):%d/%m/%Y}, {state['start'].astimezone(VN_TZ):%H:%M}–"
-                     f"{state['end'].astimezone(VN_TZ):%H:%M}:\n"
-                     + "\n".join(lines) + "\nBạn nhắn mã phòng (ví dụ D102) để tiếp tục nhé.")
-        return _logged_chat_reply({"reply": reply, "rooms": choices, "needs": ["room"]})
+            shown_rooms = [best_room]
+            title = ("Lowest-priced available room for your group" if english else
+                     "Phòng còn trống có giá thấp nhất và đủ chỗ cho nhóm bạn")
+            code = re.search(r"\b[A-Z]\d{3}\b", best_room["name"], re.I)
+            pick = code.group() if code else best_room["name"]
+            instruction = (f"Reply ‘{pick}’ or ‘OK’ to choose it." if english else
+                           f"Nhắn ‘{pick}’ hoặc ‘được’ để chọn phòng.")
+            if len(choices) > 1:
+                instruction += (" Ask for other rooms to see more options." if english else
+                                " Muốn xem thêm thì nhắn ‘còn phòng khác không?’")
+        state["recommended_room_id"] = reference_id
+        state["offered_room_id"] = shown_rooms[0]["id"] if len(shown_rooms) == 1 else None
+        period_start = state["start"].astimezone(VN_TZ)
+        period_end = state["end"].astimezone(VN_TZ)
+        lines = [f"{title} · {state['people']} {'people' if english else 'người'} · "
+                 f"{period_start:%d/%m/%Y} · {period_start:%H:%M}–{period_end:%H:%M}"]
+        for item in shown_rooms:
+            price = round(int(item.get("hourly_rate", 0)) * duration_hours)
+            detail = (f"up to {item['capacity']} people · {price:,} VND for the room" if english else
+                      f"tối đa {item['capacity']} người · tiền phòng {price:,}₫")
+            lines.append(f"• {item['name']} · {detail}")
+        lines.append(instruction)
+        return _logged_chat_reply({"reply": "\n".join(lines), "rooms": shown_rooms, "needs": ["room"]}, localized=True)
 
     room = choices[0]
-    duration_hours = (state["end"] - state["start"]).total_seconds() / 3600
     selected_names = {value.casefold() for value in state.get("amenities", [])}
     catalog = get_amenities()
     selected_catalog = [item for item in catalog if item.get("name", "").casefold() in selected_names]
     room_cost = round(int(room["hourly_rate"]) * duration_hours)
     amenity_cost = sum(round(int(item.get("hourly_rate", 0)) * duration_hours) for item in selected_catalog)
     state.update({"room_id": room["id"], "room_cost": room_cost, "amenity_cost": amenity_cost, "cost": room_cost + amenity_cost})
-    signature = (state["people"], state["date"], state["time"], state["duration_minutes"], tuple(state.get("amenities", [])), room_filter)
+    signature = (state["people"], state["date"], state["time"], state["duration_minutes"], tuple(state.get("amenities", [])), room["id"])
     if state.get("context_signature") is not None and state["context_signature"] != signature:
         state.pop("pending_confirm", None)
     state["context_signature"] = signature
     if not state.get("amenities_step_done"):
-        suggested_amenities = list(state.get("amenities", []))
+        suggested_amenities = sorted(set(state.get("amenity_suggestions", []) + state.get("amenities", [])))
         state.pop("amenities", None)
         state["amenity_suggestions"] = suggested_amenities
         state["awaiting_amenities"] = True
@@ -3127,7 +3265,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         prompt = (f"{room['name']} is available. Amenities cost per hour: {amenity_prices}.{suggested_en} Choose fan, light, speaker, or ‘none’."
                   if state.get("language") == "en" else
                   f"{room['name']} còn trống. Giá tiện ích theo giờ: {amenity_prices_vi}.{suggested_vi} Hãy nhắn đèn, quạt, loa hoặc ‘không cần’ để bỏ qua.")
-        return _logged_chat_reply({"reply": prompt, "rooms": [room], "needs": ["amenities"]})
+        return _logged_chat_reply({"reply": prompt, "rooms": [room], "needs": ["amenities"]}, localized=True)
     start_local, end_local = state["start"].astimezone(VN_TZ), state["end"].astimezone(VN_TZ)
     if state.get("language") == "en":
         summary = (f"{room['name']} for {state['people']} people on {start_local:%d/%m/%Y}, "
@@ -3140,7 +3278,16 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
                    f"tiền phòng {state['room_cost']:,}₫ + tiện ích {state['amenity_cost']:,}₫, tổng dự kiến {state['cost']:,}₫. Phòng đủ sức chứa và còn trống.")
         if state.get("amenities"):
             summary += " Đáp ứng tiện nghi: " + ", ".join(state["amenities"]) + "."
-    if re.search(r"\b(xác nhận|đồng ý|đặt phòng|confirm|yes|yeah|yep|booking|book it|make the booking|go ahead)\b", message, re.I):
+    if state.get("pending_confirm") and (skip_amenities or short_reply in {"không xác nhận", "chưa đặt", "don't book"}):
+        state.pop("pending_confirm", None)
+        reply = ("Okay. What would you like to change? I still have your booking details." if english else
+                 "Được, mình vẫn giữ thông tin vừa nhập. Bạn muốn đổi phòng, thời gian hay tiện ích?")
+        return _logged_chat_reply({"reply": reply, "rooms": [room]}, localized=True)
+    if re.fullmatch(
+        r"(?:xác nhận(?: đặt phòng)?|xac nhan|đồng ý(?: đặt phòng)?|đặt phòng|đặt đi|chốt|"
+        r"confirm(?: booking)?|yes|yeah|yep|booking|book it|make the booking|go ahead)(?: nhé| nha| ạ| please)?",
+        short_reply,
+    ):
         if state.get("pending_confirm"):
             try:
                 selected_amenities = {str(value).casefold() for value in state.get("amenities", [])}
@@ -3153,17 +3300,17 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             message = ("Booking " + booking["id"][:8] + " created. Status: CONFIRMED."
                        if reply_language == "en" else
                        "Đã tạo booking " + booking["id"][:8] + ". Trạng thái CONFIRMED.")
-            return _logged_chat_reply({"reply": message, "booking": booking})
+            return _logged_chat_reply({"reply": message, "booking": booking}, localized=True)
         state["pending_confirm"] = True
         prompt = ("Please confirm this booking: " + summary + " Reply ‘confirm’ to continue."
                   if state.get("language") == "en" else
                   "Trước khi đặt, hãy xác nhận đề xuất: " + summary + " Nhắn ‘xác nhận’ để tiếp tục.")
-        return _logged_chat_reply({"reply": prompt, "rooms": choices})
+        return _logged_chat_reply({"reply": prompt, "rooms": choices}, localized=True)
     state["pending_confirm"] = True
     proposal = ("Booking proposal: " + summary + " Reply ‘confirm’ to place the booking."
                 if state.get("language") == "en" else
                 "Đề xuất: " + summary + " Nếu phù hợp, nhắn ‘xác nhận’ để đặt.")
-    return _logged_chat_reply({"reply": proposal, "rooms": choices})
+    return _logged_chat_reply({"reply": proposal, "rooms": choices}, localized=True)
 @app.get("/api/admin/audit")
 def get_audit(identity: dict[str, str] = Depends(current_user)):
     require_admin(identity["role"])

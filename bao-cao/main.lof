@@ -1,16 +1,27 @@
 \addvspace {10\p@ }
 \addvspace {10\p@ }
-\contentsline {figure}{\numberline {2.1}{\ignorespaces Kiến trúc hệ thống và các thành phần trao đổi dữ liệu}}{8}{figure.caption.18}%
-\contentsline {figure}{\numberline {2.2}{\ignorespaces Hai đường nhập nhu cầu thuê và điểm hội tụ tại máy chủ}}{12}{figure.caption.29}%
-\contentsline {figure}{\numberline {2.3}{\ignorespaces Ảnh minh họa ESP32-S3}}{13}{figure.caption.33}%
-\contentsline {figure}{\numberline {2.4}{\ignorespaces Đường đi của dữ liệu từ camera đến phản hồi nhận phòng}}{14}{figure.caption.35}%
-\contentsline {figure}{\numberline {2.5}{\ignorespaces Mô-đun cảm biến PIR tham khảo}}{14}{figure.caption.38}%
+\contentsline {figure}{\numberline {2.1}{\ignorespaces Một lượt thuê phòng học}}{7}{figure.caption.17}%
+\contentsline {figure}{\numberline {2.2}{\ignorespaces Các trường hợp giao lịch}}{8}{figure.caption.21}%
+\contentsline {figure}{\numberline {2.3}{\ignorespaces Các thành phần chi phí}}{9}{figure.caption.24}%
+\contentsline {figure}{\numberline {2.4}{\ignorespaces Trao đổi dữ liệu qua API web}}{11}{figure.caption.27}%
+\contentsline {figure}{\numberline {2.5}{\ignorespaces Hai yêu cầu cùng khung giờ}}{11}{figure.caption.29}%
+\contentsline {figure}{\numberline {2.6}{\ignorespaces Ví dụ hội thoại đặt phòng}}{14}{figure.caption.34}%
+\contentsline {figure}{\numberline {2.7}{\ignorespaces Cấu trúc mã QR}}{15}{figure.caption.38}%
+\contentsline {figure}{\numberline {2.8}{\ignorespaces Đọc và xác thực mã QR}}{16}{figure.caption.41}%
+\contentsline {figure}{\numberline {2.9}{\ignorespaces Duy trì trạng thái hiện diện}}{17}{figure.caption.42}%
+\contentsline {figure}{\numberline {2.10}{\ignorespaces Từ yêu cầu đến ngõ ra}}{17}{figure.caption.44}%
 \addvspace {10\p@ }
-\contentsline {figure}{\numberline {3.1}{\ignorespaces Quan hệ giữa dữ liệu danh mục, giao dịch và lịch sử}}{22}{figure.caption.56}%
-\contentsline {figure}{\numberline {3.2}{\ignorespaces Thuật toán lọc trên từng phòng trong một yêu cầu tra cứu hợp lệ}}{23}{figure.caption.59}%
-\contentsline {figure}{\numberline {3.3}{\ignorespaces Giao diện tra cứu phòng theo nhu cầu thuê (vị trí chèn ảnh)}}{23}{figure.caption.60}%
-\contentsline {figure}{\numberline {3.4}{\ignorespaces Các quyết định chính khi ghi nhận lượt thuê}}{25}{figure.caption.63}%
-\contentsline {figure}{\numberline {3.5}{\ignorespaces Luồng đặt phòng qua hội thoại, xét tại mỗi lượt nhắn}}{28}{figure.caption.69}%
-\contentsline {figure}{\numberline {3.6}{\ignorespaces Đề xuất thuê phòng trong cửa sổ chatbot (vị trí chèn ảnh)}}{29}{figure.caption.71}%
-\contentsline {figure}{\numberline {3.7}{\ignorespaces Chẩn đoán nguyên nhân chatbot không tìm thấy phòng}}{31}{figure.caption.75}%
-\contentsline {figure}{\numberline {3.8}{\ignorespaces Nhánh xác thực mã ở giao diện dành cho bộ điều khiển}}{33}{figure.caption.81}%
+\contentsline {figure}{\numberline {3.1}{\ignorespaces Kiến trúc tổng thể hệ thống}}{22}{figure.caption.53}%
+\contentsline {figure}{\numberline {3.2}{\ignorespaces Quan hệ dữ liệu thuê phòng}}{22}{figure.caption.55}%
+\contentsline {figure}{\numberline {3.3}{\ignorespaces Các tập hợp trong Firestore}}{24}{figure.caption.58}%
+\contentsline {figure}{\numberline {3.4}{\ignorespaces Liên kết tài liệu Firestore}}{26}{figure.caption.60}%
+\contentsline {figure}{\numberline {3.5}{\ignorespaces Lọc phòng theo yêu cầu}}{28}{figure.caption.65}%
+\contentsline {figure}{\numberline {3.6}{\ignorespaces Xác nhận và ghi lượt thuê}}{29}{figure.caption.67}%
+\contentsline {figure}{\numberline {3.7}{\ignorespaces Cấu trúc token QR phiên bản v2}}{30}{figure.caption.69}%
+\contentsline {figure}{\numberline {3.8}{\ignorespaces Xác thực nhận phòng}}{31}{figure.caption.73}%
+\contentsline {figure}{\numberline {3.9}{\ignorespaces Giao diện tra cứu phòng}}{33}{figure.caption.78}%
+\contentsline {figure}{\numberline {3.10}{\ignorespaces Chọn tiện ích và xem báo giá}}{34}{figure.caption.79}%
+\contentsline {figure}{\numberline {3.11}{\ignorespaces Mã QR của lượt đã đặt}}{34}{figure.caption.80}%
+\contentsline {figure}{\numberline {3.12}{\ignorespaces Giao diện quản trị phòng}}{35}{figure.caption.82}%
+\contentsline {figure}{\numberline {3.13}{\ignorespaces Luồng đặt phòng qua chatbot}}{36}{figure.caption.86}%
+\contentsline {figure}{\numberline {3.14}{\ignorespaces Hội thoại đặt phòng thực tế}}{37}{figure.caption.87}%

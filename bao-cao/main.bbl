@@ -20,6 +20,9 @@
 \providecommand{\BIBdecl}{\relax}
 \BIBdecl
 
+\bibitem{capstonebrief}
+``{Đề bài Đồ án Môn học 2: Thiết kế và triển khai hệ thống đặt phòng học thông minh tích hợp Chatbot AI, xác thực QR và điều khiển phòng IoT},'' Tài liệu yêu cầu đề tài do sinh viên Trần Minh Phước cung cấp, 4 trang.
+
 \bibitem{guide}
 ``{Smart Study Room: Capstone demo},'' tài liệu dự án, README.md.
 
@@ -44,20 +47,17 @@ W.~Xuan, ``Implementation of a secure room booking system at the {University of 
 \bibitem{ui}
 ``{Smart Study Room: giao diện web},'' mã nguồn dự án, static/index.html và static/app.js.
 
-\bibitem{firm}
-``{Smart Study Room: giao tiếp bộ điều khiển},'' tài liệu firmware, firmware/esp32s3-qr/README.md.
+\bibitem{c2openingimage}
+``{Một lượt thuê phòng học},'' Hình minh họa tạo bằng OpenAI ImageGen cho báo cáo, hình bối cảnh giả định, lưu tại \texttt{figs/c2-room-rental-illustration.png}.
 
-\bibitem{espspec}
+\bibitem{c2apiimage}
 \BIBentryALTinterwordspacing
-{Espressif Systems}, ``{ESP32-S3}.'' [Online]. Available: \url{https://www.espressif.com/en/products/socs/esp32-s3}
+{I.hate.spam.mail.here}, ``{Web API diagram},'' 2022, wikimedia Commons, \href{https://creativecommons.org/publicdomain/zero/1.0/}{CC0 1.0}. [Online]. Available: \url{https://commons.wikimedia.org/wiki/File:Web_API_diagram.svg}
 \BIBentrySTDinterwordspacing
 
-\bibitem{sketchroom}
-``{Smart Study Room: firmware ESP32-S3},'' mã nguồn dự án, sketch esp32s3-qr và các mô-đun camera, backend, LCD, presence, outputs.
-
-\bibitem{espimage}
+\bibitem{c2qrimage}
 \BIBentryALTinterwordspacing
-{VectorVoyager}, ``{ESP32-S3 on paper},'' 2025, wikimedia Commons, CC BY-SA 4.0. [Online]. Available: \url{https://commons.wikimedia.org/wiki/File:ESP32-S3_on_paper.jpg}
+{Bobmath}, ``{QR Code Structure Example 3},'' 2013, wikimedia Commons, \href{https://creativecommons.org/licenses/by-sa/3.0/}{CC BY-SA 3.0}, dựa trên tác phẩm của Zephyris. [Online]. Available: \url{https://commons.wikimedia.org/wiki/File:QR_Code_Structure_Example_3.svg}
 \BIBentrySTDinterwordspacing
 
 \bibitem{quircsrc}
@@ -65,9 +65,21 @@ W.~Xuan, ``Implementation of a secure room booking system at the {University of 
 D.~Beer, ``quirc: Qr decoder library.'' [Online]. Available: \url{https://github.com/dlbeer/quirc}
 \BIBentrySTDinterwordspacing
 
-\bibitem{pirimage}
+\bibitem{firm}
+``{Smart Study Room: giao tiếp bộ điều khiển},'' tài liệu firmware, firmware/esp32s3-qr/README.md.
+
+\bibitem{firestoreproject}
+``{Tổ chức dữ liệu Firestore của Smart Study Room},'' tài liệu và cấu hình dự án, \texttt{docs/FIREBASE\_UPLOAD.md} và \texttt{firestore.indexes.json}.
+
+\bibitem{deployhealth}
 \BIBentryALTinterwordspacing
-L.~A.~S. de~Mesquita, ``{Módulo Sensor de Presença Pir (HW-416A - HC-SR501 - Vista Posterior)},'' 2026, wikimedia Commons, CC0 1.0. [Online]. Available: \url{https://commons.wikimedia.org/wiki/Special:Redirect/file/M%C3%B3dulo_Sensor_de_Presen%C3%A7a_Pir_(HW-416A_-_HC-SR501_-_Vista_Posterior).png}
+``{Trạng thái bản triển khai hệ thống đặt phòng học thông minh},'' Điểm kiểm tra cấu hình của backend trên Render, kết quả đối chiếu trong phiên làm việc ghi nhận cấu hình Cloud Firestore và Groq. [Online]. Available: \url{https://smart-booking-ver-1-8.onrender.com/api/health}
 \BIBentrySTDinterwordspacing
+
+\bibitem{firestoreconsole}
+``{Danh sách tập hợp trong Cloud Firestore của hệ thống đặt phòng học},'' Ảnh giao diện Firebase Console do sinh viên Trần Minh Phước cung cấp, phần hiển thị danh sách tập hợp cấp cao trong cơ sở dữ liệu mặc định.
+
+\bibitem{c3democapture}
+``{Ảnh giao diện chạy thử hệ thống cho thuê phòng học},'' Ảnh chụp từ ứng dụng chạy cục bộ với dữ liệu mẫu, 2026, chụp ngày 17/12/2026. Các ảnh hội thoại dùng bộ xử lý cục bộ.
 
 \end{thebibliography}

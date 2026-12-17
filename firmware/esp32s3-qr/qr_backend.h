@@ -23,9 +23,15 @@
 static QueueHandle_t qrBackendQueue = nullptr;
 static SemaphoreHandle_t qrAuthMutex = nullptr;
 static constexpr size_t QR_BACKEND_TOKEN_MAX = 512;
-static char activeQrToken[QR_BACKEND_TOKEN_MAX] = {0};
-static int activeQrRoomId = 0;
 static constexpr uint8_t QR_MAX_ROOMS = 16;
+struct QrRoomSession {
+  char token[QR_BACKEND_TOKEN_MAX];
+  uint8_t permissions, outputs, pending;
+  int64_t bookingEndUs, awayUntilUs, selectedSinceUs, lastSyncUs;
+  bool needsScan, offline;
+};
+static QrRoomSession sessions[QR_MAX_ROOMS];
+static uint32_t selectionGeneration = 0;
 struct QrRoomOption { int id; char name[64]; char lcdName[64]; };
 static QrRoomOption qrRoomOptions[QR_MAX_ROOMS];
 static uint8_t qrRoomCount = 0;
@@ -39,9 +45,10 @@ static uint32_t qrButtonChangedAt = 0;
 struct QrBackendJob {
   char token[QR_BACKEND_TOKEN_MAX];
   int selectedRoomId;
+  uint32_t generation;
 };
 
-static void clearQrAuthorization();
+
 
 static long readNumberField(const String &json, const char *fieldName) {
   String fieldTag = String("\"") + fieldName + "\"";
@@ -176,97 +183,71 @@ static void pollQrRoomSelector() {
   qrButtonStableHigh = rawHigh;
   if (rawHigh || qrRoomCount == 0) return;
 
+  if (qrRoomCount < 2) return;
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  const int64_t nowUs = esp_timer_get_time();
+  auto &old = sessions[qrSelectedRoomIndex];
+  if (old.token[0] && !old.needsScan)
+    old.awayUntilUs = nowUs + (int64_t)QR_PIR_HOLD_MS * 1000;
   qrSelectedRoomIndex = (qrSelectedRoomIndex + 1) % qrRoomCount;
-  QrRoomOption &room = qrRoomOptions[qrSelectedRoomIndex];
+  ++selectionGeneration;
+  auto &room = qrRoomOptions[qrSelectedRoomIndex];
+  auto &next = sessions[qrSelectedRoomIndex];
   setSelectedQrRoomId(room.id);
-  clearQrAuthorization();
+  if (next.awayUntilUs && nowUs >= next.awayUntilUs) next.needsScan = true;
+  next.awayUntilUs = 0;
+  next.selectedSinceUs = nowUs;
+  const bool resume = next.token[0] && !next.needsScan && nowUs < next.bookingEndUs;
+  applyQrWebState(resume ? next.outputs : 0);
+  clearQrEndCountdown();
+  if (resume) setQrEndCountdown((next.bookingEndUs - nowUs + 999999) / 1000000);
   setQrLcdRoom(room.lcdName);
   setQrLcdStatus("CHO QUET QR", 0);
-  Serial.printf("[ROOM] Đã chọn phòng #%d: %s\n", room.id, room.name);
-}
-
-static uint8_t localPermissions = 0, localOutputs = 0;
-static uint8_t pendingButtons = 0;
-static bool fallbackActive = false;
-static uint32_t bookingDeadline = 0;
-static void clearQrAuthorization() {
-  if (!qrAuthMutex) return;
-  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  clearQrEndCountdown();
-  localPermissions = localOutputs = 0;
-  fallbackActive = false;
-  activeQrToken[0] = '\0';
-  activeQrRoomId = 0;
-  applyQrWebState(0);
   xSemaphoreGive(qrAuthMutex);
+  Serial.printf("[ROOM] #%d: %s\n", room.id, room.name);
 }
 
-static bool grantQrAuthorization(const char *token, int roomId, uint8_t permissions, uint32_t seconds) {
-  if (getSelectedQrRoomId() != roomId) return false;
-  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  if (getSelectedQrRoomId() != roomId) {
-    xSemaphoreGive(qrAuthMutex);
-    return false;
-  }
-  strncpy(activeQrToken, token, sizeof(activeQrToken) - 1);
-  activeQrToken[sizeof(activeQrToken) - 1] = '\0';
-  activeQrRoomId = roomId;
-  localPermissions = permissions;
-  localOutputs = 0;
-  pendingButtons = 0;
-  fallbackActive = false;
-  bookingDeadline = millis() + seconds * 1000UL;
-  setQrEndCountdown(seconds);
-  applyQrWebState(0); // QR grants access; the web page chooses the on/off state.
-  xSemaphoreGive(qrAuthMutex);
-  return true;
+static bool selectedPresenceLocked() {
+  auto &s = sessions[qrSelectedRoomIndex];
+  return s.token[0] && !s.needsScan && esp_timer_get_time() < s.bookingEndUs
+      && hasQrMotionSince(s.selectedSinceUs);
 }
 
-static bool copyActiveQrToken(char *out, size_t outSize) {
-  if (!qrAuthMutex || !out || outSize == 0) return false;
+static bool showPresenceForSelectedRoom() {
+  if (!qrAuthMutex) return false;
   xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  bool present = activeQrToken[0] != '\0';
-  if (present) {
-    strncpy(out, activeQrToken, outSize - 1);
-    out[outSize - 1] = '\0';
-  }
+  bool present = selectedPresenceLocked();
   xSemaphoreGive(qrAuthMutex);
   return present;
 }
 
-static bool isActiveQr(const char *token, int roomId) {
-  if (!qrAuthMutex) return false;
-  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  bool active = strcmp(activeQrToken, token) == 0 && activeQrRoomId == roomId;
-  xSemaphoreGive(qrAuthMutex);
-  return active;
+static bool qrJobIsCurrent(const QrBackendJob &job) {
+  return job.selectedRoomId == getSelectedQrRoomId() && job.generation == selectionGeneration;
 }
 
-static void applyWebStateIfTokenMatches(const char *token, uint8_t controlMask, uint8_t stateMask, uint8_t sent, uint8_t values) {
+static bool grantQrAuthorization(const QrBackendJob &job, uint8_t permissions, uint32_t seconds) {
   xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  if (strcmp(activeQrToken, token) == 0) {
-    if ((int32_t)(millis() - bookingDeadline) < 0) {
-      fallbackActive = false;
-      localPermissions = controlMask;
-      pendingButtons &= ~(sent & ~(values ^ localOutputs));
-      localOutputs = ((stateMask & ~pendingButtons) | (localOutputs & pendingButtons)) & controlMask;
-      applyQrWebState(localOutputs);
-    }
-  }
-  xSemaphoreGive(qrAuthMutex);
-}
-
-static void stopQrOutputsIfTokenMatches(const char *token) {
-  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  if (strcmp(activeQrToken, token) == 0 && !fallbackActive) {
-    localOutputs = 0;
+  bool current = qrJobIsCurrent(job);
+  if (current) {
+    auto &s = sessions[qrSelectedRoomIndex];
+    s = {};
+    strcpy(s.token, job.token);
+    s.permissions = permissions;
+    s.selectedSinceUs = s.lastSyncUs = esp_timer_get_time();
+    s.bookingEndUs = s.selectedSinceUs + (int64_t)seconds * 1000000;
+    setQrEndCountdown(seconds);
     applyQrWebState(0);
-    pendingButtons = 0;
-    fallbackActive = true;
+    setQrLcdStatus("QR HOP LE", 6000);
   }
   xSemaphoreGive(qrAuthMutex);
+  return current;
 }
 
+static void setQrJobStatus(const QrBackendJob &job, const char *message, uint32_t holdMs = 6000) {
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  if (qrJobIsCurrent(job)) setQrLcdStatus(message, holdMs);
+  xSemaphoreGive(qrAuthMutex);
+}
 
 static void qrBackendTask(void *) {
   QrBackendJob job;
@@ -274,13 +255,18 @@ static void qrBackendTask(void *) {
     if (xQueueReceive(qrBackendQueue, &job, portMAX_DELAY) != pdTRUE) continue;
     // The scanner can see one QR for a long time; don't re-check-in a token
     // the backend already accepted (QR check-in tokens are single use).
-    if (isActiveQr(job.token, job.selectedRoomId)) continue;
+    xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+    auto &session = sessions[qrSelectedRoomIndex];
+    bool skip = !qrJobIsCurrent(job) || session.needsScan || strcmp(session.token, job.token) == 0;
+    if (session.needsScan && qrJobIsCurrent(job)) setQrLcdStatus("CHO DONG BO", 2000);
+    xSemaphoreGive(qrAuthMutex);
+    if (skip) continue;
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("[BACKEND] WiFi chưa kết nối; bỏ lượt QR này");
-      setQrLcdStatus("LOI WIFI", 6000);
+      setQrJobStatus(job, "LOI WIFI", 6000);
       continue;
     }
-    setQrLcdStatus("DANG XAC THUC", 0);
+    setQrJobStatus(job, "DANG XAC THUC", 0);
 
     WiFiClientSecure tls;
     // Prototype setting: encrypts traffic but does not verify the server
@@ -291,7 +277,7 @@ static void qrBackendTask(void *) {
     http.setTimeout(8000);
     if (!http.begin(tls, QR_BACKEND_URL)) {
       Serial.println("[BACKEND] Không mở được kết nối HTTPS");
-      setQrLcdStatus("LOI HTTPS", 6000);
+      setQrJobStatus(job, "LOI HTTPS", 6000);
       continue;
     }
     http.addHeader("Content-Type", "application/json");
@@ -306,18 +292,18 @@ static void qrBackendTask(void *) {
       const uint8_t permissions = readMaskField(response, "control_mask");
       long seconds = readNumberField(response, "seconds_until_end");
       if (seconds <= 0 || seconds > 2147483) {
-        setQrLcdStatus("LOI GIO BOOKING");
+        setQrJobStatus(job, "LOI GIO BOOKING");
         continue;
       }
-      if (!grantQrAuthorization(job.token, job.selectedRoomId, permissions, seconds)) {
+      if (!grantQrAuthorization(job, permissions, seconds)) {
         Serial.println("[ROOM] Bỏ kết quả QR cũ vì phòng đã được đổi");
         continue;
       }
-      setQrLcdStatus("QR HOP LE", 6000);
+
       Serial.printf("[CHECK-IN] QR hợp lệ; web được điều khiển mask=%u\n", permissions);
       if (!permissions) Serial.println("[CHECK-IN] Booking không có tiện ích điều khiển");
     } else {
-      setQrLcdStatus(response.indexOf("Chưa tới giờ") >= 0 ? "CHUA TOI GIO" :
+      setQrJobStatus(job, response.indexOf("Chưa tới giờ") >= 0 ? "CHUA TOI GIO" :
                      code == 401 ? "LOI DEVICE KEY" : "QR KHONG HOP LE", 6000);
       if (code > 0) Serial.println("[CHECK-IN] QR bị từ chối hoặc yêu cầu thất bại");
       else Serial.printf("[BACKEND] Lỗi kết nối: %s\n", HTTPClient::errorToString(code).c_str());
@@ -350,102 +336,112 @@ static void pollBackupControls() {
     previous = raw;
   }
   xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-  if (activeQrToken[0]) {
-    if ((int32_t)(millis() - bookingDeadline) >= 0) {
-      activeQrToken[0] = 0;
-      localPermissions = localOutputs = 0;
+  auto &s = sessions[qrSelectedRoomIndex];
+  if (s.token[0]) {
+    if (esp_timer_get_time() >= s.bookingEndUs) {
+      s = {};
       applyQrWebState(0);
-    } else if (pressed) {
-      if (!fallbackActive) pendingButtons |= pressed & localPermissions;
-      localOutputs ^= pressed & localPermissions;
-      applyQrWebState(localOutputs);
+    } else if (pressed && !s.needsScan) {
+      uint8_t bits = pressed & s.permissions;
+      s.pending |= bits;
+      s.outputs ^= bits;
+      applyQrWebState(s.outputs);
     }
   }
   xSemaphoreGive(qrAuthMutex);
 }
 
 static void reportPirTask(void *) {
-  int lastRoom = 0;
-  bool lastPresent = false;
-  uint32_t sentAt = 0;
+  int8_t reported[QR_MAX_ROOMS];
+  memset(reported, -1, sizeof(reported));
+  uint32_t sentAt[QR_MAX_ROOMS] = {};
   for (;;) {
-    int room = getSelectedQrRoomId();
-    bool present = isQrPresenceDetected();
-    if (room && WiFi.status() == WL_CONNECTED &&
-        (room != lastRoom || present != lastPresent || millis() - sentAt >= 30000)) {
+    for (uint8_t i = 0; i < qrRoomCount && WiFi.status() == WL_CONNECTED; ++i) {
+      xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+      bool selected = i == qrSelectedRoomIndex;
+      bool present = selected && selectedPresenceLocked();
+      bool tracked = selected || sessions[i].token[0] || reported[i] == 1;
+      xSemaphoreGive(qrAuthMutex);
+      if (!tracked || (reported[i] == present && millis() - sentAt[i] < 30000)) continue;
       WiFiClientSecure tls;
       tls.setInsecure();
       HTTPClient http;
-      if (http.begin(tls, qrApiUrl("/api/iot/presence"))) {
-        http.addHeader("X-Device-Key", QR_DEVICE_KEY);
-        http.addHeader("Content-Type", "application/json");
-        String body = String("{\"room_id\":") + room + ",\"occupied\":" + (present ? "true}" : "false}");
-        if (http.POST(body) == 200) {
-          lastRoom = room;
-          lastPresent = present;
-          sentAt = millis();
-        }
-        http.end();
+      http.setTimeout(5000);
+      if (!http.begin(tls, qrApiUrl("/api/iot/presence"))) continue;
+      http.addHeader("X-Device-Key", QR_DEVICE_KEY);
+      http.addHeader("Content-Type", "application/json");
+      String body = String("{\"room_id\":") + qrRoomOptions[i].id + ",\"occupied\":" + (present ? "true}" : "false}");
+      if (http.POST(body) == 200) {
+        reported[i] = present;
+        sentAt[i] = millis();
       }
+      http.end();
     }
-    vTaskDelay(pdMS_TO_TICKS(3000));
+    vTaskDelay(pdMS_TO_TICKS(2000));
   }
 }
 
-static void qrRoomStateTask(void *) {
-  char token[QR_BACKEND_TOKEN_MAX];
-  uint32_t lastGoodPoll = millis();
-  for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(5000));
-    if (!copyActiveQrToken(token, sizeof(token))) {
-      lastGoodPoll = millis();
-      continue;
-    }
-    if (WiFi.status() != WL_CONNECTED) {
-      if (millis() - lastGoodPoll > 15000) stopQrOutputsIfTokenMatches(token);
-      continue;
-    }
+static void syncRoom(uint8_t i) {
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  auto &s = sessions[i];
+  const int64_t nowUs = esp_timer_get_time();
+  if (!s.token[0] || nowUs >= s.bookingEndUs) {
+    if (i != qrSelectedRoomIndex) s = {};
+    xSemaphoreGive(qrAuthMutex);
+    return;
+  }
+  if (s.awayUntilUs && nowUs >= s.awayUntilUs) s.needsScan = true;
+  QrRoomSession snapshot = s;
+  xSemaphoreGive(qrAuthMutex);
 
+  int code = -1;
+  String response;
+  if (WiFi.status() == WL_CONNECTED) {
     WiFiClientSecure tls;
     tls.setInsecure();
     HTTPClient http;
-    http.setTimeout(8000);
-    const String stateUrl = qrRoomStateUrl();
-    if (stateUrl.length() == 0 || !http.begin(tls, stateUrl)) {
-      if (millis() - lastGoodPoll > 15000) stopQrOutputsIfTokenMatches(token);
-      continue;
+    http.setTimeout(5000);
+    if (http.begin(tls, qrRoomStateUrl())) {
+      http.addHeader("Content-Type", "application/json");
+      http.addHeader("X-Device-Key", QR_DEVICE_KEY);
+      String body = String("{\"token\":\"") + snapshot.token + "\",\"button_mask\":" + String(snapshot.pending)
+                  + ",\"button_state\":" + String(snapshot.outputs)
+                  + ",\"require_rescan\":" + (snapshot.needsScan ? "true}" : "false}");
+      code = http.POST(body);
+      response = http.getString();
+      http.end();
     }
-    http.addHeader("Content-Type", "application/json");
-    http.addHeader("X-Device-Key", QR_DEVICE_KEY);
-    xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-    uint8_t sent = strcmp(token, activeQrToken) == 0 ? pendingButtons : 0;
-    uint8_t values = localOutputs;
-    xSemaphoreGive(qrAuthMutex);
-    String body = String("{\"token\":\"") + token + "\",\"button_mask\":" + String(sent)
-                + ",\"button_state\":" + String(values) + "}";
-    int code = http.POST(body);
-    String response = http.getString();
-    http.end();
-    if (code == 200) {
-      const uint8_t permissions = readMaskField(response, "control_mask");
-      const uint8_t state = readMaskField(response, "state_mask");
-      applyWebStateIfTokenMatches(token, permissions, state, sent, values);
-      lastGoodPoll = millis();
-    } else if (code == 401 || code == 403 || code == 404 || code == 409) {
-      xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
-      if (strcmp(activeQrToken, token) == 0) {
-        // Let the local alarm finish at the boundary even if the server expires first.
+  }
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
+  if (strcmp(s.token, snapshot.token) == 0) {
+    const bool selected = i == qrSelectedRoomIndex;
+    if ((code == 200 && snapshot.needsScan) || code == 401 || code == 403 || code == 404 || code == 409) {
+      s = {};
+      if (selected) {
+        applyQrWebState(0);
         if (code == 409 && response.indexOf("hết giờ") >= 0) setQrEndCountdown(0);
         else clearQrEndCountdown();
-        activeQrToken[0] = 0;
-        activeQrRoomId = 0;
-        applyQrWebState(0);
       }
-      xSemaphoreGive(qrAuthMutex);
-      lastGoodPoll = millis();
-    } else if (millis() - lastGoodPoll > 15000) {
-      stopQrOutputsIfTokenMatches(token);
+    } else if (code == 200 && !s.needsScan) {
+      s.lastSyncUs = esp_timer_get_time();
+      s.offline = false;
+      s.permissions = readMaskField(response, "control_mask");
+      s.pending &= ~(snapshot.pending & ~(snapshot.outputs ^ s.outputs));
+      s.outputs = ((readMaskField(response, "state_mask") & ~s.pending) | (s.outputs & s.pending)) & s.permissions;
+      if (selected && s.lastSyncUs < s.bookingEndUs) applyQrWebState(s.outputs);
+    } else if (code != 200 && selected && !s.offline && esp_timer_get_time() - s.lastSyncUs > 15000000) {
+      s.offline = true;
+      s.outputs &= s.pending;
+      if (selected) applyQrWebState(s.needsScan ? 0 : s.outputs);
     }
+  }
+  xSemaphoreGive(qrAuthMutex);
+}
+
+static void qrRoomStateTask(void *) {
+  for (;;) {
+    for (uint8_t i = 0; i < qrRoomCount; ++i) syncRoom(i);
+    vTaskDelay(pdMS_TO_TICKS(2000));
   }
 }
 
@@ -466,7 +462,10 @@ static bool beginQrBackend() {
 static bool enqueueQrForBackend(const char *payload, size_t len) {
   if (!qrBackendQueue || !payload || len == 0 || len >= QR_BACKEND_TOKEN_MAX) return false;
   QrBackendJob job = {};
+  xSemaphoreTake(qrAuthMutex, portMAX_DELAY);
   job.selectedRoomId = getSelectedQrRoomId();
+  job.generation = selectionGeneration;
+  xSemaphoreGive(qrAuthMutex);
   if (job.selectedRoomId <= 0) {
     Serial.println("[ROOM] Chưa tải được phòng; QR chưa gửi backend");
     return false;

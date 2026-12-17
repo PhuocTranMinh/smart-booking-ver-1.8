@@ -1,9 +1,13 @@
 # Gửi QR từ ESP32-S3 lên backend
 
-## Ba nút khi mất kết nối
+## Đổi phòng và điều khiển thiết bị
 
-Mỗi nút thường hở nối một đầu vào GND, đầu kia lần lượt vào GPIO 14 (đèn),
+Mỗi nút thường hở nối một đầu vào GND, đầu kia lần lượt vào GPIO 40 (đèn),
 GPIO 1 (quạt), GPIO 2 (loa/relay). Firmware dùng điện trở kéo lên bên trong.
+
+GPIO 14 chọn phòng mà phần cứng đang mô phỏng. Khi rời một phòng đã check-in, ESP32 bắt đầu đếm 10 phút vắng mặt. Quay lại trước hạn khi booking còn hiệu lực sẽ khôi phục trạng thái đèn, quạt và relay của riêng phòng đó. Sau hạn, thiết bị tắt và cần quét lại QR. Phòng chưa check-in luôn bắt đầu với ba thiết bị tắt.
+
+Ba nút hoạt động cả khi có Wi-Fi. Website đọc lại trạng thái mỗi 3 giây. ESP32 gửi các thay đổi của nút theo từng phòng và nhận lệnh web trong cùng lượt đồng bộ.
 
 Sau khi check-in, nếu mất liên lạc backend quá 15 giây, lần kiểm tra lỗi kế
 tiếp tắt các tải một lần. Từ đó mỗi nút đảo trạng thái tải tương ứng nếu
@@ -19,15 +23,15 @@ Sketch hiện tại đã giải mã QR trong `onQrDecoded()`. Header `qr_backend
 
 ## Nút chọn phòng
 
-Nút chọn phòng mặc định nối giữa **GPIO 40** và **GND**. Board dùng `INPUT_PULLUP`, nên không cần điện trở ngoài. Sau khi kết nối Wi‑Fi, ESP32 lấy danh sách phòng từ backend, chọn phòng đầu tiên và in tên lên Serial Monitor ở **115200 baud**. Mỗi lần nhấn nút, board chuyển sang phòng kế tiếp và in tên mới. Có thể đổi chân bằng `QR_ROOM_SELECT_BUTTON_PIN` ở đầu `qr_backend.h`. QR chỉ được chấp nhận nếu booking thuộc phòng đang chọn.
+Nút chọn phòng mặc định nối giữa **GPIO 14** và **GND**. Board dùng `INPUT_PULLUP`, nên không cần điện trở ngoài. Sau khi kết nối Wi‑Fi, ESP32 lấy danh sách phòng từ backend, chọn phòng đầu tiên và in tên lên Serial Monitor ở **115200 baud**. Mỗi lần nhấn nút, board chuyển sang phòng kế tiếp và in tên mới. Có thể đổi chân bằng `QR_ROOM_SELECT_BUTTON_PIN` ở đầu `qr_backend.h`. QR chỉ được chấp nhận nếu booking thuộc phòng đang chọn.
 
 Kết quả xác thực QR hiển thị trên LCD.
 
 ## Điều khiển từ website
 
-QR chỉ dùng để check-in và cấp quyền booking; nó không tự bật thiết bị. Sau check-in, người đặt mở mục **Remote thiết bị** trên website và bấm Bật/Tắt. ESP32 hỏi backend mỗi 5 giây để đồng bộ: **Đèn** điều khiển LED GPIO 41, **Quạt** điều khiển relay K1 qua GPIO 42 (kích LOW mặc định), **Loa** tượng trưng relay K2 qua GPIO 47. Booking không chọn tiện ích thì website không cho gửi lệnh và ESP32 cũng không bật ngõ ra đó. Khi quét QR khác, trạng thái cũ bị tắt trước khi xác thực. Sau khi khởi động lại, quét lại QR đang CHECKED_IN để nối lại remote.
+QR chỉ dùng để check-in và cấp quyền booking; nó không tự bật thiết bị. Sau check-in, người đặt mở mục **Remote thiết bị** trên website và bấm Bật/Tắt. ESP32 chờ 2 giây giữa các vòng đồng bộ: **Đèn** điều khiển LED GPIO 41, **Quạt** điều khiển relay K1 qua GPIO 42 (kích HIGH mặc định), **Loa** tượng trưng relay K2 qua GPIO 47. Booking không chọn tiện ích thì website không cho gửi lệnh và ESP32 cũng không bật ngõ ra đó. Khi quét QR khác, trạng thái cũ bị tắt trước khi xác thực. Sau khi khởi động lại, quét lại QR đang CHECKED_IN để nối lại remote.
 
-Các GPIO ngõ ra khai báo ở đầu `qr_outputs.h`; kiểm tra pinout đúng phiên bản board và đổi chân nếu chúng không được đưa ra header hoặc đang được dùng. GPIO chỉ phát tín hiệu logic: LED cần điện trở hạn dòng; quạt cần mạch driver phù hợp; relay cần module driver tương thích mức logic. Mặc định relay active-low; nếu module của bạn active-high, đổi `QR_RELAY_ON_LEVEL` thành `HIGH`. Không nối quạt hoặc cuộn relay trực tiếp vào GPIO. Chỉ dùng tải điện áp thấp trong demo; không đấu điện lưới.
+Các GPIO ngõ ra khai báo ở đầu `qr_outputs.h`; kiểm tra pinout đúng phiên bản board và đổi chân nếu chúng không được đưa ra header hoặc đang được dùng. GPIO chỉ phát tín hiệu logic: LED cần điện trở hạn dòng; quạt cần mạch driver phù hợp; relay cần module driver tương thích mức logic. Hai relay mặc định bật ở mức HIGH và tắt ở mức LOW. Không nối quạt hoặc cuộn relay trực tiếp vào GPIO. Chỉ dùng tải điện áp thấp trong demo; không đấu điện lưới.
 
 ## 1. Cấu hình backend
 

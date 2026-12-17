@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <esp_timer.h>
 
 #ifndef QR_PIR_PIN
 #define QR_PIR_PIN 21
@@ -16,6 +17,7 @@ static portMUX_TYPE qrPirMux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t qrPirLastMotionAt = 0;
 static bool qrPirHasSeenMotion = false;
 static bool qrPirPresent = false;
+static int64_t qrPirLastSampleUs = 0;
 
 static void beginQrPresenceSensor() {
   pinMode(QR_PIR_PIN, INPUT);
@@ -30,7 +32,9 @@ static bool pollQrPresenceSensor() {
   const int raw = digitalRead(QR_PIR_PIN);
   const bool motion = raw == QR_PIR_ACTIVE_LEVEL;
   if (motion) {
+    const int64_t sampleUs = esp_timer_get_time();
     portENTER_CRITICAL(&qrPirMux);
+    qrPirLastSampleUs = sampleUs;
     qrPirLastMotionAt = nowMs;
     qrPirHasSeenMotion = true;
     portEXIT_CRITICAL(&qrPirMux);
@@ -58,6 +62,13 @@ static bool pollQrPresenceSensor() {
 static bool isQrPresenceDetected() {
   portENTER_CRITICAL(&qrPirMux);
   const bool present = qrPirPresent;
+  portEXIT_CRITICAL(&qrPirMux);
+  return present;
+}
+
+static bool hasQrMotionSince(int64_t startUs) {
+  portENTER_CRITICAL(&qrPirMux);
+  const bool present = qrPirPresent && qrPirLastSampleUs >= startUs;
   portEXIT_CRITICAL(&qrPirMux);
   return present;
 }

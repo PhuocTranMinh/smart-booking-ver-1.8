@@ -19,44 +19,44 @@ Database file #1: TAILIEUTHAMKHAO.bib
 -- See the "IEEEtran_bst_HOWTO.pdf" manual for usage information.
 
 Done.
-You've used 12 entries,
+You've used 16 entries,
             4087 wiz_defined-function locations,
-            883 strings with 9114 characters,
-and the built_in function-call counts, 5147 in all, are:
-= -- 401
-> -- 52
+            901 strings with 10383 characters,
+and the built_in function-call counts, 6446 in all, are:
+= -- 506
+> -- 53
 < -- 20
-+ -- 31
-- -- 8
-* -- 213
-:= -- 880
-add.period$ -- 24
-call.type$ -- 12
-change.case$ -- 19
++ -- 34
+- -- 7
+* -- 254
+:= -- 1087
+add.period$ -- 32
+call.type$ -- 16
+change.case$ -- 28
 chr.to.int$ -- 42
-cite$ -- 12
-duplicate$ -- 422
-empty$ -- 469
-format.name$ -- 9
-if$ -- 1136
+cite$ -- 16
+duplicate$ -- 549
+empty$ -- 610
+format.name$ -- 8
+if$ -- 1438
 int.to.chr$ -- 0
-int.to.str$ -- 12
-missing$ -- 89
-newline$ -- 73
-num.names$ -- 7
-pop$ -- 256
+int.to.str$ -- 16
+missing$ -- 117
+newline$ -- 85
+num.names$ -- 6
+pop$ -- 340
 preamble$ -- 1
 purify$ -- 0
 quote$ -- 2
-skip$ -- 392
+skip$ -- 499
 stack$ -- 0
-substring$ -- 124
-swap$ -- 258
+substring$ -- 138
+swap$ -- 322
 text.length$ -- 6
 text.prefix$ -- 0
 top$ -- 5
-type$ -- 12
+type$ -- 16
 warning$ -- 0
-while$ -- 15
-width$ -- 14
-write$ -- 131
+while$ -- 14
+width$ -- 18
+write$ -- 161
