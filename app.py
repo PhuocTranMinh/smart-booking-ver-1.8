@@ -2210,12 +2210,6 @@ def telemetry(data: TelemetryIn, x_device_key: Optional[str] = Header(default=No
     return record_telemetry(data, actor="http-controller")
 
 
-@app.post("/api/admin/telemetry/simulate")
-def simulate_telemetry(data: TelemetryIn, identity: dict[str, str] = Depends(current_user)):
-    require_admin(identity["role"])
-    return record_telemetry(data, actor=identity["user_id"])
-
-
 def record_telemetry(data: TelemetryIn, *, actor: str):
     if FIRESTORE is not None:
         room = fs_room(data.room_id)
