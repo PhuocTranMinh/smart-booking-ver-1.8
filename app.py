@@ -1773,16 +1773,19 @@ def list_bookings(identity: dict[str, str] = Depends(current_user)):
             raise
         items.sort(key=lambda item: (item.get("created_vn", item.get("created", "")), item["id"]), reverse=True)
         current = now()
+        room_names = {str(room["id"]): room["name"] for room in fs_rooms()}
         return [
-            booking_view(item) for index, item in enumerate(items)
+            dict(booking_view(item), room_name=room_names.get(str(item["room_id"]), item.get("room_name") or "Chưa có tên phòng"))
+            for index, item in enumerate(items)
             if index < 50 or (
                 item.get("status") in ("CONFIRMED", "CHECKED_IN") and parse_dt(item["end"]) > current
             )
         ]
     with db() as c:
         rows = c.execute(
-            "SELECT * FROM bookings WHERE user_id=? "
-            "ORDER BY created DESC, id DESC",
+            "SELECT b.*, r.name AS room_name FROM bookings b "
+            "LEFT JOIN rooms r ON r.id=b.room_id WHERE b.user_id=? "
+            "ORDER BY b.created DESC, b.id DESC",
             (identity["user_id"],),
         ).fetchall()
         return [booking_view(r) for r in rows]
@@ -2378,6 +2381,21 @@ def send_device_command(room_id: int, data: DeviceCommandIn, actor: str, event_t
 
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+VIETNAMESE_PEOPLE_NUMBERS = {
+    "một": 1, "hai": 2, "ba": 3, "bốn": 4, "năm": 5,
+    "sáu": 6, "bảy": 7, "tám": 8, "chín": 9, "mười": 10,
+    "mười một": 11, "mười hai": 12, "mười ba": 13, "mười bốn": 14,
+    "mười lăm": 15, "mười sáu": 16, "mười bảy": 17, "mười tám": 18,
+    "mười chín": 19, "hai mươi": 20,
+}
+VIETNAMESE_PEOPLE_PATTERN = re.compile(
+    r"\b(" + "|".join(sorted(VIETNAMESE_PEOPLE_NUMBERS, key=len, reverse=True))
+    + r")\s+(người|nguoi|thành viên|thanh vien)\b"
+)
+INLINE_HOUR_DURATION = re.compile(
+    r"(?:[,;]\s*|\b(?:trong|dùng|thuê)\s+)(\d{1,2})\s*h\b"
+    r"(?=\s*(?:[,.;!?]|$))"
+)
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
@@ -2599,6 +2617,10 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         lambda match: slang[match.group()],
         message.strip().casefold(),
     )
+    normalized = VIETNAMESE_PEOPLE_PATTERN.sub(
+        lambda match: f"{VIETNAMESE_PEOPLE_NUMBERS[match.group(1)]} {match.group(2)}",
+        normalized,
+    )
     short_reply = normalized.strip(" .!?,;")
     vietnamese_signal = bool(
         re.search(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửựỳýỷỹỵ]", normalized)
@@ -2652,12 +2674,12 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     english_single_time = re.search(
         rf"\b(?P<h>\d{{1,2}})(?::(?P<m>\d{{2}}))?\s*(?P<p>{english_period})(?!\w)", normalized
     )
-    duration_match = re.search(
+    duration_pattern = re.compile(
         r"\b(?:(\d+(?:[.,]\d+)?)\s*(?:tiếng|tieng|giờ|hours?|hrs?)\b"
         r"(?:\s*(?:(?:và|and)\s*)?(\d+)\s*(?:phút|phut|minutes?|mins?|min|p)\b)?"
-        r"|(\d+)\s*(?:phút|phut|minutes?|mins?|min|p)\b)",
-        normalized,
+        r"|(\d+)\s*(?:phút|phut|minutes?|mins?|min|p)\b)"
     )
+    duration_match = duration_pattern.search(normalized)
 
     def normalize_english_period(value: str) -> str:
         return "pm" if value.casefold().startswith("p") else "am"
@@ -2752,7 +2774,10 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         or re.search(r"\broom\b.{0,100}\b(?:for\s+\w+\s+(?:people|persons|guests)|from\s+\d|this\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b", normalized)
         or re.search(r"\b(?:mình|tôi|em|anh|chị)?\s*(?:muốn|cần|đặt|tìm|thuê)\b.{0,120}\bphòng\b", normalized)
     )
-    people_match = re.search(r"\b(\d{1,2})\s*(?:người|nguoi|pax|people|persons?|guests?)\b", normalized)
+    people_match = re.search(
+        r"\b(\d{1,2})\s*(?:người|nguoi|thành viên|thanh vien|pax|people|persons?|guests?)\b",
+        normalized,
+    )
     simple_booking_request = bool(re.fullmatch(
         r"(?:(?:t|mình|tôi|em)\s+)?(?:(?:muốn|cần)\s+)?(?:đặt|tìm|thuê)\s+(?:một\s+|1\s+)?phòng"
         r"(?:\s+(?:cho\s+)?\d{1,2}\s*(?:người|nguoi))?"
@@ -3087,7 +3112,9 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             hour = 0
         state["time"] = f"{hour:02d}:{minute:02d}"
         if duration_match and time_match.start() <= duration_match.start() < time_match.end():
-            duration_match = None
+            duration_match = duration_pattern.search(normalized, time_match.end())
+        if not duration_match:
+            compact_hour_duration = INLINE_HOUR_DURATION.search(normalized, time_match.end())
 
     if english_single_time and state.get("local_booking_flow") and not english_time_range:
         try:
