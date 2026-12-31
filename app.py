@@ -2716,12 +2716,26 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         "Loa": ("loa", "speaker", "speakers"),
     }
     requested_amenities = set(state.get("amenities", []))
-    recognized_amenity = False
+    mentioned_amenities = set()
+    excluded_amenities = set()
     for amenity, aliases in amenity_aliases.items():
-        if any(re.search(r"\b" + re.escape(alias) + r"\b", normalized) for alias in aliases):
-            requested_amenities.add(amenity)
-            recognized_amenity = True
-    if requested_amenities:
+        for match in re.finditer(r"\b(?:" + "|".join(map(re.escape, aliases)) + r")\b", normalized):
+            negated = re.search(
+                r"\b(?:không|khong|bỏ|bo|no|without)\s+"
+                r"(?:(?:cần|can|dùng|dung|lấy|lay|chọn|chon|thêm|them|có|co|want|need)\s+)*$",
+                normalized[:match.start()],
+            )
+            if negated:
+                excluded_amenities.add(amenity)
+            else:
+                mentioned_amenities.add(amenity)
+    recognized_amenity = bool(mentioned_amenities or excluded_amenities)
+    if mentioned_amenities and re.search(r"\b(?:chỉ|chi|thôi|thoi|only)\b", normalized):
+        requested_amenities = mentioned_amenities.copy()
+    else:
+        requested_amenities.update(mentioned_amenities)
+    requested_amenities.difference_update(excluded_amenities)
+    if recognized_amenity:
         state["amenities"] = sorted(requested_amenities)
     skip_amenities = bool(re.fullmatch(
         r"(?:none|no|skip|neither|no amenities|không(?: (?:cần|can|dùng|dung))?"
@@ -2873,7 +2887,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             ai_amenities = groq_booking_slots.get("amenities")
             if isinstance(ai_amenities, list):
                 for value in ai_amenities:
-                    if isinstance(value, str) and value.casefold() in aliases_to_names:
+                    if isinstance(value, str) and value.casefold() in aliases_to_names and aliases_to_names[value.casefold()] not in excluded_amenities:
                         requested_amenities.add(aliases_to_names[value.casefold()])
                 if requested_amenities:
                     state["amenities"] = sorted(requested_amenities)
@@ -3204,7 +3218,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     state["end"] = state["start"] + timedelta(minutes=state["duration_minutes"])
     # Utilities are booking add-ons, not a prerequisite for room discovery.
     # Ask about them only after the user has picked a room.
-    required_amenities = state.get("amenities", []) if state.get("amenities_step_done") else []
+    required_amenities = state.get("amenities", [])
     choices = free_rooms(state["start"], state["end"], state["people"], required_amenities)
     if room_filter:
         choices = [room for room in choices if (room_filter.casefold() in room.get("name", "").casefold())]
@@ -3287,6 +3301,9 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
         return _logged_chat_reply({"reply": "\n".join(lines), "rooms": shown_rooms, "needs": ["room"]}, localized=True)
 
     room = choices[0]
+    if state.get("amenities"):
+        state["amenities_step_done"] = True
+        state.pop("awaiting_amenities", None)
     selected_names = {value.casefold() for value in state.get("amenities", [])}
     catalog = get_amenities()
     selected_catalog = [item for item in catalog if item.get("name", "").casefold() in selected_names]
