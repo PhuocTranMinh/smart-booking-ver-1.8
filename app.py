@@ -2683,10 +2683,21 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
 
     def normalize_english_period(value: str) -> str:
         return "pm" if value.casefold().startswith("p") else "am"
-    time_range_match = re.search(
-        r"\btừ\s*(?P<from_hour>\d{1,2})(?:(?:h|:)(?P<from_min>\d{1,2})?|(?:\s*giờ))?\s*(?P<from_period>sáng|trưa|chiều|tối)?\s*(?:đến|tới|den|toi|[-–]|to)\s*(?P<to_hour>\d{1,2})(?:(?:h|:)(?P<to_min>\d{1,2})?|(?:\s*giờ))?\s*(?P<to_period>sáng|trưa|chiều|tối)?\b",
-        normalized,
+    time_range_pattern = re.compile(
+        r"(?<![\w/:-])(?P<range_prefix>(?:từ|tu|from)\s*)?"
+        r"(?P<from_hour>\d{1,2})\s*(?:(?P<from_unit>h|:|giờ|gio)\s*(?P<from_min>\d{1,2})?)?"
+        r"\s*(?P<from_period>sáng|trưa|chiều|tối)?\s*"
+        r"(?P<range_separator>đến|tới|den|toi|to|[-–—])\s*"
+        r"(?P<to_hour>\d{1,2})\s*(?:(?P<to_unit>h|:|giờ|gio)\s*(?P<to_min>\d{1,2})?)?"
+        r"\s*(?P<to_period>sáng|trưa|chiều|tối)?(?![\w/:-])",
     )
+    time_range_match = next((
+        match for match in time_range_pattern.finditer(normalized)
+        if match.group("range_prefix")
+        or match.group("from_unit") or match.group("to_unit")
+        or match.group("from_period") or match.group("to_period")
+        or match.group("range_separator") in ("đến", "tới", "den", "toi", "to")
+    ), None)
     # Short greetings and acknowledgements are fixed UI copy: answer locally, without an AI call.
     if re.fullmatch(r"\s*(xin chào|chào(?: bạn| ad)?|hello|hi|hey)[!.\s]*", normalized):
         return _logged_chat_reply({"reply": "Chào bạn! 👋 Mình có thể giới thiệu phòng, báo giá hoặc giúp bạn tìm phòng phù hợp. Bạn muốn xem dịch vụ, loại phòng, bảng giá hay bắt đầu đặt phòng?"})
@@ -2947,7 +2958,7 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
     )
     date_reference = bool(re.search(r"\b(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-](?:20)?\d{2})?)\b", normalized))
     is_general_question = bool(
-        (re.search(r"(?<!\w)\d+(?:[.,]\d+)?\s*(?:\+|-|\*|/|×|÷)\s*\d+(?:[.,]\d+)?(?!\w)", normalized) and not date_reference)
+        (re.search(r"(?<!\w)\d+(?:[.,]\d+)?\s*(?:\+|-|\*|/|×|÷)\s*\d+(?:[.,]\d+)?(?!\w)", normalized) and not (date_reference or time_range_match or english_time_range))
         or (not has_booking_slot and re.search(
             r"\b(?:bằng mấy|bằng bao nhiêu|là ai|là gì|giới thiệu bản thân|tính giúp|tính toán)\b"
             r"|^(?:who is|what is|how does|tell me about|giải thích)\b",
@@ -2988,18 +2999,22 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
 
     local_today = now().astimezone(VN_TZ).date()
     requested_date = None
-    relative = re.search(r"\b(hôm nay|hom nay|ngày mai|ngay mai|mai|ngày kia|ngay kia|mốt|mot)\b", normalized)
+    date_message = normalized
+    for clock_range in (time_range_match, english_time_range):
+        if clock_range:
+            date_message = date_message[:clock_range.start()] + " " * (clock_range.end() - clock_range.start()) + date_message[clock_range.end():]
+    relative = re.search(r"\b(hôm nay|hom nay|ngày mai|ngay mai|mai|ngày kia|ngay kia|mốt|mot)\b", date_message)
     if relative:
         word = relative.group(1)
         offset = 0 if word in ("hôm nay", "hom nay") else (2 if word in ("ngày kia", "ngay kia", "mốt", "mot") else 1)
         requested_date = local_today + timedelta(days=offset)
     else:
-        iso_match = re.search(r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", normalized)
-        dmy_match = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", normalized)
-        short_dmy_match = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?![/-]\d{2,4})\b", normalized)
-        vn_match = re.search(r"ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(20\d{2}))?", normalized)
-        weekday_match = re.search(r"\b(thứ\s*([2-7])|chủ nhật)\b", normalized)
-        english_weekday_match = re.search(r"\b(?:(this|next)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", normalized)
+        iso_match = re.search(r"\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", date_message)
+        dmy_match = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", date_message)
+        short_dmy_match = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?![/-]\d{2,4})\b", date_message)
+        vn_match = re.search(r"ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(20\d{2}))?", date_message)
+        weekday_match = re.search(r"\b(thứ\s*([2-7])|chủ nhật)\b", date_message)
+        english_weekday_match = re.search(r"\b(?:(this|next)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", date_message)
         try:
             if iso_match:
                 requested_date = date(int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3)))
@@ -3040,6 +3055,9 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             hour = int(time_range_match.group(hour_group))
             minute = int(time_range_match.group(minute_group) or 0)
             period = time_range_match.group(period_group)
+            if not period:
+                other_period = "to_period" if period_group == "from_period" else "from_period"
+                period = time_range_match.group(other_period)
             if hour > 23 or minute > 59:
                 raise ValueError("invalid time")
             if period in ("chiều", "tối") and hour < 12:
@@ -3054,19 +3072,24 @@ def chat(data: ChatIn, identity: dict[str, str] = Depends(current_user)):
             start_minutes = range_time_minutes("from_hour", "from_min", "from_period")
             end_minutes = range_time_minutes("to_hour", "to_min", "to_period")
         except ValueError:
+            for key in ("time", "duration_minutes", "start", "end", "pending_confirm"):
+                state.pop(key, None)
             reply = ("That time range is invalid. Try 14:00 to 16:00." if english else
                      "Khoảng giờ chưa hợp lệ. Bạn thử nhập từ 14:00 đến 16:00 nhé.")
             return _logged_chat_reply({"reply": reply, "needs": ["time"]}, localized=True)
         if end_minutes <= start_minutes:
             end_minutes += 24 * 60
         duration_minutes = end_minutes - start_minutes
+        state["time"] = f"{start_minutes // 60 % 24:02d}:{start_minutes % 60:02d}"
+        state.pop("pending_confirm", None)
         if duration_minutes not in booking_policy["allowed_durations_minutes"]:
             state.pop("duration_minutes", None)
+            state.pop("start", None)
+            state.pop("end", None)
             reply = ("That time range doesn't match an available duration. Choose: " + booking_duration_labels(booking_policy, True) + "."
                      if state.get("language") == "en" else
                      "Khoảng giờ đó không khớp thời lượng cho phép. Hãy chọn: " + booking_duration_labels(booking_policy) + ".")
-            return _logged_chat_reply({"reply": reply, "needs": ["time", "duration"]}, localized=True)
-        state["time"] = f"{start_minutes // 60 % 24:02d}:{start_minutes % 60:02d}"
+            return _logged_chat_reply({"reply": reply, "needs": ["duration"]}, localized=True)
         state["duration_minutes"] = duration_minutes
 
     if english_time_range:
